@@ -51,6 +51,8 @@ def order(request):
 
 class Session:
     def __init__(self, dataset, filename):
+        self.dataset = dataset
+        self.actions = []
         self.filename = filename
         self.by_warehouse = {name: stock.copy() for name, stock in (dataset.warehouses or {}).items()}
         self.sources = {}
@@ -95,8 +97,16 @@ class Session:
             self.free[code] += qty
         for name, code, qty in self.sources.pop(key, []):
             self.by_warehouse[name][code] += qty
+        self.actions.append(["cancel", key])
         self.status[key] = "cancelled"
         self.allocate()
+
+    def reopen(self, key):
+        if self.status.get(key) != "cancelled":
+            raise ValueError("Вернуть в работу можно только отменённую заявку.")
+        self.status[key] = "waiting"
+        self.allocate()
+        self.actions.append(["reopen", key])
 
     def result(self, *, include_items=False):
         result = {
@@ -118,4 +128,6 @@ class Session:
                 if name != self.requests[key].warehouse
             ]
         return result
+
+
 

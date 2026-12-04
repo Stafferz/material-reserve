@@ -41,7 +41,7 @@ function render() {
   byId('summary').textContent = '';
   byId('file').disabled = busy;
   byId('submit').disabled = busy || !byId('file').files.length;
-  byId('download').disabled = busy || !state;
+  byId('download').disabled = byId('saveShift').disabled = busy || !state;
   const requests = byId('requests');
   const stock = byId('stock');
   const changed = lastRenderedState && state !== lastRenderedState && state?.filename === lastRenderedState.filename;
@@ -93,7 +93,16 @@ function render() {
     const reserved = request.status === 'reserved';
     const waiting = request.status === 'waiting';
     if (!reserved && !waiting) {
-      action.textContent = 'Резерва нет';
+      const reopen = document.createElement('button');
+      reopen.textContent = 'Вернуть в работу';
+      reopen.disabled = busy;
+      reopen.onclick = () => run('cancelError', async () => {
+        state = await json('/api/requests/' + encodeURIComponent(request.id) + '/reopen', {method:'POST'});
+        const updated = state.requests.find(row => row.id === request.id);
+        byId('notice').textContent = 'Заявка ' + request.id + ' снова в работе. ' +
+          (updated.status === 'reserved' ? 'Полный комплект зарезервирован.' : 'Ожидает свободных материалов.');
+      });
+      action.append(reopen);
       continue;
     }
     const open = expanded === request.id;
@@ -221,16 +230,20 @@ byId('upload').onsubmit = event => {
     expanded = null;
   }, '', 'import');
 };
-byId('download').onclick = () => run('exportError', async () => {
-  const result = await response('/api/export');
+byId('download').onclick = () => download(false);
+byId('saveShift').onclick = () => download(true);
+const download = resumable => run('exportError', async () => {
+  const result = await response(resumable ? '/api/export?resumable=true' : '/api/export');
   const url = URL.createObjectURL(await result.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'result.json';
+  link.download = resumable ? 'shift.json' : 'result.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
 run('uploadError', async () => { state = await json('/api/state'); });
+
+
 
 
 

@@ -130,3 +130,25 @@ def test_cancel_forecast(api, filename, key):
     upload(api, raw).raise_for_status()
     assert api.post(path + "/cancel", params=token).status_code == 409
     assert api.get("/api/state").json() == before
+
+@pytest.mark.parametrize("filename,key", [("demo.json", "R101"), ("warehouses.json", "R1")])
+def test_restore_shift(api, filename, key, monkeypatch):
+    from pathlib import Path
+    upload(api, (Path(__file__).parent / "examples" / filename).read_bytes()).raise_for_status()
+    before = api.post(f"/api/requests/{key}/cancel").json()
+    saved = api.get("/api/export?resumable=true").json()
+    monkeypatch.setattr(main, "session", None)
+    assert upload(api, saved).json() == before
+    assert api.get("/api/export?resumable=true").json() == saved
+    saved["free_stock"].clear()
+    assert upload(api, saved).is_error
+    assert api.get("/api/state").json() == before
+
+@pytest.mark.parametrize("stock,expected", [(1, "waiting"), (2, "reserved")])
+def test_reopen_and_resume(api, stock, expected):
+    upload(api, {"stock": {"A": stock}, "requests": [request("R1", A=1), request("R2", A=1)]})
+    api.post("/api/requests/R1/cancel").raise_for_status()
+    final = api.post("/api/requests/R1/reopen").json()
+    assert [r["status"] for r in final["requests"]] == [expected, "reserved"]
+    assert api.post("/api/requests/R1/reopen").status_code == 409
+    assert upload(api, api.get("/api/export?resumable=true").json()).json() == final

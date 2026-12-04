@@ -83,9 +83,39 @@ async def import_file(file: UploadFile | None = File(None)):
             raise ImportProblem("Файл пуст. Выберите файл с заявками и остатками.")
         data = json.loads(contents,
                           object_pairs_hook=unique_fields, parse_constant=invalid_constant)
-        if isinstance(data, dict) and "free_stock" in data and "requests" in data and "stock" not in data:
+        report = None
+        actions = []
+        if isinstance(data, dict) and "restore" in data:
+            report = dict(data)
+            saved = report.pop("restore")
+            if not isinstance(saved, dict) or saved.get("version") not in (1, 2):
+                raise ImportProblem("Неизвестная версия сохранённой смены.")
+            if saved["version"] == 1:
+                cancelled = saved.get("cancelled")
+                if not isinstance(cancelled, list):
+                    raise ImportProblem("Повреждён список отмен.")
+                actions = [["cancel", key] for key in cancelled]
+            else:
+                actions = saved.get("actions")
+            if not isinstance(actions, list):
+                raise ImportProblem("Повреждена история действий смены.")
+            data = saved.get("dataset")
+        elif isinstance(data, dict) and "free_stock" in data and "requests" in data and "stock" not in data:
             raise ImportProblem("Вы выбрали отчёт о распределении. Для новой смены загрузите исходный файл с заявками и начальными остатками, например demo.json.")
         dataset = Dataset.model_validate(data)
+        restored = Session(dataset, file.filename)
+        for entry in actions:
+            if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[1], str):
+                raise ImportProblem("Повреждена запись истории смены.")
+            operation, key = entry
+            if operation == "cancel" and restored.status.get(key) == "reserved":
+                restored.cancel(key)
+            elif operation == "reopen" and restored.status.get(key) == "cancelled":
+                restored.reopen(key)
+            else:
+                raise ImportProblem("Неверная последовательность действий в сохранённой смене.")
+        if report is not None and report != restored.result():
+            raise ImportProblem("Результат в файле расходится с расчётом. Выберите исходную копию сохранённой смены.")
     except ValidationError as error:
         issue = error.errors()[0]
         raise HTTPException(422, explain_issue(issue, data)) from error
@@ -99,7 +129,7 @@ async def import_file(file: UploadFile | None = File(None)):
         raise HTTPException(400, str(error)) from error
     except ValueError as error:
         raise HTTPException(400, "Проверьте длину чисел в файле и загрузите его снова.") from error
-    session = Session(dataset, file.filename)
+    session = restored
     session.revision = uuid4().hex
     return await state()
 
@@ -136,12 +166,30 @@ async def cancel(key: str, revision: str | None = None):
     return await state()
 
 
+@app.post("/api/requests/{key:path}/reopen")
+async def reopen(key: str):
+    if not session or key not in session.requests:
+        raise HTTPException(404, "Заявка не найдена. Обновите страницу.")
+    try:
+        session.reopen(key)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    session.revision = uuid4().hex
+    return await state()
+
+
 @app.get("/api/export")
-async def export():
+async def export(resumable: bool = False):
     if not session:
         raise HTTPException(409, "Сначала загрузите набор")
-    return JSONResponse(session.result(), headers={
-        "Content-Disposition": 'attachment; filename="result.json"'
+    result = session.result()
+    name = "result.json"
+    if resumable:
+        result["restore"] = {"version": 2, "dataset": session.dataset.model_dump(exclude_none=True),
+                             "actions": session.actions}
+        name = "shift.json"
+    return JSONResponse(result, headers={
+        "Content-Disposition": f'attachment; filename="{name}"'
     })
 
 
@@ -157,6 +205,8 @@ async def home():
 
 
 app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+
+
 
 
 
