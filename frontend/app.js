@@ -18,6 +18,7 @@ themeToggle.onclick = () => {
 
 let lastRenderedState = null;
 let state = null;
+let revision = null;
 let busy = false;
 let pendingAction = '';
 function progressButton(button, pending, normal, progress) {
@@ -31,6 +32,15 @@ function cell(row, value) {
   td.textContent = value;
   return td;
 }
+function actionUrl(action, id, version = revision) {
+  const params = new URLSearchParams({key: id, revision: version});
+  return '/api/' + action + '?' + params;
+}
+
+function resetFilters() {
+  for (const id of ['statusFilter', 'materialFilter', 'requestSearch']) byId(id).value = '';
+}
+
 function render() {
   byId('current').textContent = state ? 'Текущий файл — ' + state.filename : 'Выберите JSON-файл с заявками и остатками.';
   progressButton(byId('submit'), pendingAction === 'import', 'Загрузить', 'Загружаем…');
@@ -60,10 +70,17 @@ function render() {
   material.replaceChildren(new Option('Все материалы', ''), ...[...codes].sort().map(code => new Option(code, code)));
   material.value = codes.has(selected) ? selected : '';
   const visible = (state?.requests ?? []).filter(r =>
+    r.id.toLowerCase().includes(byId('requestSearch').value.trim().toLowerCase()) &&
     (!byId('statusFilter').value || r.status === byId('statusFilter').value) &&
     (!material.value || Object.hasOwn(r.items, material.value)));
-  if (state && !visible.length) cell(requests.insertRow(), 'Подходящих заявок нет').colSpan = 4;
-  if (state) byId('summary').textContent = 'Показано заявок: ' + visible.length;
+  const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value);
+  byId('resetFilters').hidden = !filtered;
+  if (state && !visible.length) cell(requests.insertRow(), filtered ? 'По вашим условиям заявок нет' : 'В этом файле нет заявок').colSpan = 4;
+  if (state) byId('summary').textContent = 'Показано ' + visible.length + ' из ' + state.requests.length;
+  for (const button of document.querySelectorAll('.metrics button')) {
+    button.disabled = busy || !state;
+    button.setAttribute('aria-pressed', String(byId('statusFilter').value === button.dataset.status));
+  }
   byId('logistics').hidden = !state?.warehouses;
   const local = byId('localStock');
   const transfers = byId('transfers');
@@ -98,7 +115,7 @@ function render() {
       reopen.disabled = busy;
       reopen.onclick = () => run('cancelError', async () => {
         const previous = new Set(state.requests.filter(r => r.status === 'reserved').map(r => r.id));
-        state = await json('/api/requests/' + encodeURIComponent(request.id) + '/reopen', {method:'POST'});
+        state = await json(actionUrl('reopen', request.id), {method:'POST'});
         const displaced = state.requests.filter(r => previous.has(r.id) && r.status === 'waiting');
         const updated = state.requests.find(row => row.id === request.id);
         byId('notice').textContent = 'Заявка ' + request.id + ' снова в работе. ' +
@@ -132,8 +149,7 @@ function render() {
       cancel.onclick = event => {
         event.stopPropagation();
         run('cancelError', async () => {
-          const path = '/api/requests/' + encodeURIComponent(request.id);
-          const forecast = await json(path + '/cancel-preview');
+          const forecast = await json(actionUrl('cancel-preview', request.id));
           const quantities = values => Object.entries(values).map(([k,v]) => k + ' — ' + v).join(', ');
           byId('previewTitle').textContent = 'Отменить резерв ' + request.id + '?';
           byId('released').textContent = quantities(forecast.released);
@@ -143,7 +159,7 @@ function render() {
           byId('confirmCancel').onclick = () => {
             byId('preview').close();
             run('cancelError', async () => {
-              state = await json(path + '/cancel?revision=' + forecast.revision, {method:'POST'});
+              state = await json(actionUrl('cancel', request.id, forecast.revision), {method:'POST'});
               expanded = null;
               byId('notice').textContent = 'Резерв ' + request.id + ' отменён.' +
                 (forecast.allocated.length ? ' Материалы получили: ' + forecast.allocated.join(', ') : '');
@@ -169,7 +185,10 @@ function render() {
         const body = table.createTBody();
         for (const [code, needed] of Object.entries(request.items)) {
           const line = body.insertRow();
-          for (const value of [code, needed, state.free_stock[code] ?? 0, request.deficit[code] ?? 0]) cell(line, value);
+          const free = Object.hasOwn(state.free_stock, code) ? state.free_stock[code] : 0;
+          const missing = Object.hasOwn(request.deficit, code) ? request.deficit[code] : 0;
+          for (const value of [code, needed, free]) cell(line, value);
+          cell(line, missing).className = missing ? 'shortage' : '';
         }
         detail.replaceChildren(table);
       }
@@ -203,7 +222,12 @@ async function response(url, options) {
 }
 async function json(url, options) {
   const result = await response(url, options);
-  try { return await result.json(); }
+  try {
+    const data = await result.json();
+    const tag = result.headers.get('etag');
+    if (tag) revision = JSON.parse(tag);
+    return data;
+  }
   catch { throw new Error('Не удалось прочитать ответ сервера. Обновите страницу, чтобы получить текущие данные.'); }
 }
 async function run(errorId, operation, prefix = '', action = '') {
@@ -218,6 +242,16 @@ async function run(errorId, operation, prefix = '', action = '') {
   finally { pendingAction = ''; busy = false; render(); }
 }
 byId('statusFilter').onchange = render;
+byId('requestSearch').oninput = render;
+byId('resetFilters').onclick = () => { resetFilters(); render(); byId('requestSearch').focus(); };
+for (const button of document.querySelectorAll('.metrics button')) {
+  button.onclick = () => {
+    resetFilters();
+    byId('statusFilter').value = button.dataset.status;
+    render();
+    byId('requestsTitle').focus();
+  };
+}
 byId('materialFilter').onchange = render;
 byId('file').onchange = render;
 byId('upload').onsubmit = event => {
@@ -228,15 +262,15 @@ byId('upload').onsubmit = event => {
     const body = new FormData();
     body.append('file', file);
     state = await json('/api/import', {method:'POST', body});
-    byId('materialFilter').value = '';
-    byId('statusFilter').value = '';
+    resetFilters();
     expanded = null;
   }, '', 'import');
 };
 byId('download').onclick = () => download(false);
 byId('saveShift').onclick = () => download(true);
 const download = resumable => run('exportError', async () => {
-  const result = await response(resumable ? '/api/export?resumable=true' : '/api/export');
+  const params = new URLSearchParams({resumable, revision});
+  const result = await response('/api/export?' + params);
   const url = URL.createObjectURL(await result.blob());
   const link = document.createElement('a');
   link.href = url;

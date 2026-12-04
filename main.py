@@ -69,7 +69,15 @@ def explain_issue(issue, data):
 
 @app.get("/api/state")
 async def state():
-    return {"filename": session.filename, **session.result(include_items=True)} if session else None
+    if not session:
+        return None
+    return JSONResponse({"filename": session.filename, **session.result(include_items=True)},
+                        headers={"ETag": f'"{session.revision}"'})
+
+
+def check_revision(revision):
+    if revision is not None and (not session or revision != session.revision):
+        raise HTTPException(409, "Данные смены изменились. Обновите страницу и повторите действие.")
 
 
 @app.post("/api/import")
@@ -88,7 +96,8 @@ async def import_file(file: UploadFile | None = File(None)):
         if isinstance(data, dict) and "restore" in data:
             report = dict(data)
             saved = report.pop("restore")
-            if not isinstance(saved, dict) or saved.get("version") not in (1, 2, 3):
+            if (not isinstance(saved, dict) or type(saved.get("version")) is not int
+                    or saved["version"] not in (1, 2, 3)):
                 raise ImportProblem("Неизвестная версия сохранённой смены.")
             if saved["version"] == 1:
                 cancelled = saved.get("cancelled")
@@ -114,11 +123,12 @@ async def import_file(file: UploadFile | None = File(None)):
                 restored.reopen(key, legacy=saved["version"] == 2 or operation == "legacy_reopen")
             else:
                 raise ImportProblem("Неверная последовательность действий в сохранённой смене.")
-        if report is not None and report != restored.result():
+        if report is not None and json.dumps(report, sort_keys=True) != json.dumps(restored.result(), sort_keys=True):
             raise ImportProblem("Результат в файле расходится с расчётом. Выберите исходную копию сохранённой смены.")
     except ValidationError as error:
         issue = error.errors()[0]
-        raise HTTPException(422, explain_issue(issue, data)) from error
+        message = explain_issue(issue, data).encode("utf-8", "backslashreplace").decode()
+        raise HTTPException(422, message) from error
     except UnicodeDecodeError as error:
         raise HTTPException(400, "Сохраните исходный JSON-файл в кодировке UTF-8 и загрузите снова.") from error
     except json.JSONDecodeError as error:
@@ -126,7 +136,8 @@ async def import_file(file: UploadFile | None = File(None)):
     except RecursionError as error:
         raise HTTPException(400, "Слишком много вложенных объектов. Проверьте структуру файла по примеру demo.json.") from error
     except ImportProblem as error:
-        raise HTTPException(400, str(error)) from error
+        message = str(error).encode("utf-8", "backslashreplace").decode()
+        raise HTTPException(400, message) from error
     except ValueError as error:
         raise HTTPException(400, "Проверьте длину чисел в файле и загрузите его снова.") from error
     session = restored
@@ -135,7 +146,9 @@ async def import_file(file: UploadFile | None = File(None)):
 
 
 @app.get("/api/requests/{key:path}/cancel-preview")
-async def preview_cancel(key: str):
+@app.get("/api/cancel-preview")
+async def preview_cancel(key: str, revision: str | None = None):
+    check_revision(revision)
     if not session or key not in session.requests:
         raise HTTPException(404, "Заявка не найдена. Обновите страницу.")
     forecast = deepcopy(session)
@@ -153,9 +166,9 @@ async def preview_cancel(key: str):
 
 
 @app.post("/api/requests/{key:path}/cancel")
+@app.post("/api/cancel")
 async def cancel(key: str, revision: str | None = None):
-    if revision is not None and (not session or revision != session.revision):
-        raise HTTPException(409, "Данные смены изменились. Обновите страницу и проверьте прогноз ещё раз.")
+    check_revision(revision)
     if not session or key not in session.requests:
         raise HTTPException(404, "Заявка не найдена")
     try:
@@ -167,7 +180,9 @@ async def cancel(key: str, revision: str | None = None):
 
 
 @app.post("/api/requests/{key:path}/reopen")
-async def reopen(key: str):
+@app.post("/api/reopen")
+async def reopen(key: str, revision: str | None = None):
+    check_revision(revision)
     if not session or key not in session.requests:
         raise HTTPException(404, "Заявка не найдена. Обновите страницу.")
     try:
@@ -179,7 +194,8 @@ async def reopen(key: str):
 
 
 @app.get("/api/export")
-async def export(resumable: bool = False):
+async def export(resumable: bool = False, revision: str | None = None):
+    check_revision(revision)
     if not session:
         raise HTTPException(409, "Сначала загрузите набор")
     result = session.result()

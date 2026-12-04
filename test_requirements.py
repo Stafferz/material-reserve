@@ -175,3 +175,98 @@ def test_old_reopened_shift_round_trip(api):
     restored = upload(api, old)
     restored.raise_for_status()
     assert upload(api, api.get("/api/export?resumable=true").json()).json() == restored.json()
+
+def test_tab_cannot_act_on_replaced_shift(api):
+    dataset = {"stock": {"A": 1}, "requests": [request("..", A=1)]}
+    initial = upload(api, dataset)
+    first = initial.headers["ETag"].strip('"')
+    preview = api.get("/api/cancel-preview", params={"key": "..", "revision": first})
+    preview.raise_for_status()
+    cancelled = api.post("/api/cancel", params={"key": "..", "revision": first})
+    cancelled.raise_for_status()
+    old = cancelled.headers["ETag"].strip('"')
+    upload(api, dataset).raise_for_status()
+    api.post("/api/cancel", params={"key": ".."}).raise_for_status()
+    for path in ("/api/cancel-preview", "/api/export"):
+        assert api.get(path, params={"key": "..", "revision": old}).status_code == 409
+    assert api.post("/api/reopen", params={"key": "..", "revision": old}).status_code == 409
+    assert api.get("/api/state").json()["requests"][0]["status"] == "cancelled"
+
+
+def test_invalid_saved_types(api):
+    original = upload(api, {"stock": {"A": 1}, "requests": []}).json()
+    saved = api.get("/api/export?resumable=true").json()
+    saved["free_stock"]["A"] = True
+    assert upload(api, saved).status_code == 400
+    assert api.get("/api/state").json() == original
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_stock_conservation_through_random_actions(multiple):
+    from random import Random
+    from allocation import Dataset, Session
+
+    rng = Random(20261205)
+    codes = ["ONT", "CORD", "ADAPTER"]
+    for _ in range(50):
+        inventories = {name: {c: rng.randint(2, 8) for c in codes} for name in ("Север", "Юг")}
+        total = {c: sum(inv[c] for inv in inventories.values()) for c in codes}
+        rows = [request(f"R{i}", rng.randint(1, 3),
+                        **{c: rng.randint(1, 4) for c in rng.sample(codes, rng.randint(1, 3))})
+                for i in range(16)]
+        data = {"stock": total, "requests": rows}
+        if multiple:
+            data = {"warehouses": inventories, "requests": rows}
+            for row in rows:
+                row["warehouse"] = rng.choice(list(inventories))
+        session = Session(Dataset.model_validate(data), "random.json")
+        for _ in range(50):
+            active = [k for k in session.requests if session.status[k] != "waiting"]
+            key = rng.choice(active)
+            before = session.status.copy()
+            if before[key] == "reserved":
+                session.cancel(key)
+                assert all(session.status[k] == "reserved" for k in active
+                           if k != key and before[k] == "reserved")
+            else:
+                session.reopen(key)
+            report = session.result()
+            expected = total.copy()
+            local = {name: inv.copy() for name, inv in inventories.items()}
+            for row in rows:
+                if session.status[row["id"]] == "reserved":
+                    for c, qty in row["items"].items():
+                        expected[c] -= qty
+                        if multiple:
+                            local[row["warehouse"]][c] -= qty
+            assert expected == report["free_stock"]
+            assert min(expected.values()) >= 0
+            for row in report["requests"]:
+                items = session.requests[row["id"]].items
+                missing = {c: n - expected[c] for c, n in items.items() if n > expected[c]}
+                if row["status"] == "waiting":
+                    assert missing and row["deficit"] == missing
+            if multiple:
+                for t in report["transfers"]:
+                    assert session.status[t["request"]] == "reserved"
+                    local[t["destination"]][t["material"]] += t["quantity"]
+                    local[t["source"]][t["material"]] -= t["quantity"]
+                assert local == report["warehouses"]
+                assert all(min(inv.values()) >= 0 for inv in local.values())
+
+def test_version_one_shift_recovers_cancelled_requests(api):
+    upload(api, {"stock": {"A": 1}, "requests": [request("R1", A=1), request("R2", A=1)]})
+    before = api.post("/api/cancel", params={"key": "R1"}).json()
+    saved = api.get("/api/export?resumable=true").json()
+    saved["restore"].update(version=1, cancelled=["R1"])
+    del saved["restore"]["actions"]
+    assert upload(api, saved).json() == before
+
+
+def test_unreadable_identifier_does_not_replace_shift(api):
+    before = upload(api, {"stock": {"A": 1}, "requests": []}).json()
+    malformed = b'{"stock":{"\\ud800":1,"\\ud800":2},"requests":[]}'
+    error = upload(api, malformed)
+    assert error.status_code == 400
+    assert "дважды" in error.json()["detail"]
+    assert api.get("/api/state").json() == before
