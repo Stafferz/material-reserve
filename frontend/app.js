@@ -1,0 +1,237 @@
+'use strict';
+const byId = id => document.getElementById(id);
+const labels = {reserved:'Зарезервировано', waiting:'Ожидает', cancelled:'Резерв отменён'};
+
+const themeToggle = document.getElementById('theme-toggle');
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  themeToggle.textContent = dark ? 'Светлая тема' : 'Тёмная тема';
+}
+let darkTheme = false;
+try { darkTheme = localStorage.getItem('dispatcher-theme') === 'dark'; } catch {}
+setTheme(darkTheme);
+themeToggle.onclick = () => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  setTheme(dark);
+  try { localStorage.setItem('dispatcher-theme', dark ? 'dark' : 'light'); } catch {}
+};
+
+let lastRenderedState = null;
+let state = null;
+let busy = false;
+let pendingAction = '';
+function progressButton(button, pending, normal, progress) {
+  button.textContent = pending ? progress : normal;
+  button.classList.toggle('pending', pending);
+}
+let expanded = null;
+
+function cell(row, value) {
+  const td = row.insertCell();
+  td.textContent = value;
+  return td;
+}
+function render() {
+  byId('current').textContent = state ? 'Текущий файл — ' + state.filename : 'Выберите JSON-файл с заявками и остатками.';
+  progressButton(byId('submit'), pendingAction === 'import', 'Загрузить', 'Загружаем…');
+  const counts = {reserved:0, waiting:0, cancelled:0};
+  for (const request of state?.requests ?? []) counts[request.status]++;
+  byId('totalCount').textContent = state?.requests.length ?? '—';
+  for (const [status, count] of Object.entries(counts)) byId(status + 'Count').textContent = state ? count : '—';
+  byId('summary').textContent = '';
+  byId('file').disabled = busy;
+  byId('submit').disabled = busy || !byId('file').files.length;
+  byId('download').disabled = busy || !state;
+  const requests = byId('requests');
+  const stock = byId('stock');
+  const changed = lastRenderedState && state !== lastRenderedState && state?.filename === lastRenderedState.filename;
+  const previousStatuses = changed ? new Map(lastRenderedState.requests.map(r => [r.id, r.status])) : null;
+  const previousStock = changed ? lastRenderedState.free_stock : null;
+  lastRenderedState = state;
+  requests.replaceChildren();
+  stock.replaceChildren();
+  if (!state) {
+    cell(requests.insertRow(), 'Здесь появятся заявки из загруженного файла').colSpan = 4;
+    cell(stock.insertRow(), 'Ожидаем данные склада').colSpan = 2;
+  }
+  const material = byId('materialFilter');
+  const selected = material.value;
+  const codes = new Set((state?.requests ?? []).flatMap(r => Object.keys(r.items)));
+  material.replaceChildren(new Option('Все материалы', ''), ...[...codes].sort().map(code => new Option(code, code)));
+  material.value = codes.has(selected) ? selected : '';
+  const visible = (state?.requests ?? []).filter(r =>
+    (!byId('statusFilter').value || r.status === byId('statusFilter').value) &&
+    (!material.value || Object.hasOwn(r.items, material.value)));
+  if (state && !visible.length) cell(requests.insertRow(), 'Подходящих заявок нет').colSpan = 4;
+  if (state) byId('summary').textContent = 'Показано заявок: ' + visible.length;
+  byId('logistics').hidden = !state?.warehouses;
+  const local = byId('localStock');
+  const transfers = byId('transfers');
+  local.replaceChildren();
+  transfers.replaceChildren();
+  for (const [name, inventory] of Object.entries(state?.warehouses ?? {})) {
+    for (const [code, qty] of Object.entries(inventory)) {
+      const row = local.insertRow();
+      for (const value of [name, code, qty]) cell(row, value);
+    }
+  }
+  for (const t of state?.transfers ?? []) {
+    const row = transfers.insertRow();
+    for (const value of [t.request, t.source, t.destination, t.material, t.quantity]) cell(row, value);
+  }
+  if (state?.warehouses && !state.transfers.length) cell(transfers.insertRow(), 'Перемещения не требуются').colSpan = 5;
+  for (const request of visible) {
+    const row = requests.insertRow();
+    cell(row, request.warehouse ? request.id + ' · ' + request.warehouse : request.id);
+    cell(row, request.priority);
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + request.status;
+    if (previousStatuses?.has(request.id) && previousStatuses.get(request.id) !== request.status) badge.classList.add('updated');
+    badge.textContent = labels[request.status];
+    cell(row, '').append(badge);
+    const action = cell(row, '');
+    const reserved = request.status === 'reserved';
+    const waiting = request.status === 'waiting';
+    if (!reserved && !waiting) {
+      action.textContent = 'Резерва нет';
+      continue;
+    }
+    const open = expanded === request.id;
+    const toggle = document.createElement('button');
+    toggle.disabled = busy;
+    toggle.textContent = reserved
+      ? (open ? 'Скрыть состав' : 'Состав резерва')
+      : (open ? 'Скрыть дефицит' : 'Дефицит');
+    toggle.setAttribute('aria-expanded', String(open));
+    action.append(toggle);
+    row.className = 'toggle';
+    row.onclick = () => {
+      if (busy) return;
+      expanded = open ? null : request.id;
+      render();
+      document.getElementById('materials-' + request.id)?.focus();
+    };
+    toggle.id = 'materials-' + request.id;
+    if (reserved) {
+      const cancel = document.createElement('button');
+      cancel.disabled = busy;
+      progressButton(cancel, pendingAction === 'cancel-' + request.id, 'Отменить резерв', 'Отменяем…');
+      action.append(' ', cancel);
+      cancel.onclick = event => {
+        event.stopPropagation();
+        run('cancelError', async () => {
+          const path = '/api/requests/' + encodeURIComponent(request.id);
+          const forecast = await json(path + '/cancel-preview');
+          const quantities = values => Object.entries(values).map(([k,v]) => k + ' — ' + v).join(', ');
+          byId('previewTitle').textContent = 'Отменить резерв ' + request.id + '?';
+          byId('released').textContent = quantities(forecast.released);
+          byId('remaining').textContent = quantities(forecast.free_stock);
+          byId('allocated').textContent = forecast.allocated.join(', ') || 'Ни одна из ожидающих заявок';
+          byId('preview').showModal();
+          byId('confirmCancel').onclick = () => {
+            byId('preview').close();
+            run('cancelError', async () => {
+              state = await json(path + '/cancel?revision=' + forecast.revision, {method:'POST'});
+              expanded = null;
+              byId('notice').textContent = 'Резерв ' + request.id + ' отменён.' +
+                (forecast.allocated.length ? ' Материалы получили: ' + forecast.allocated.join(', ') : '');
+            });
+          };
+        }, request.id + ' — ', 'cancel-' + request.id);
+      };
+    }
+    if (open) {
+      const quantities = reserved ? request.items : request.deficit;
+      const entries = Object.entries(quantities ?? {});
+      const description = entries.map(([code, count]) => code + ' — ' + count).join(', ');
+      const title = reserved ? 'Зарезервировано' : 'Резерва нет. Не хватает';
+      const detail = cell(requests.insertRow(), description ? title + ': ' + description : 'Данные о материалах недоступны');
+      if (waiting) {
+        const table = document.createElement('table');
+        const head = table.createTHead().insertRow();
+        for (const label of ['Материал', 'Нужно', 'Свободно', 'Не хватает']) {
+          const th = document.createElement('th');
+          th.textContent = label;
+          head.append(th);
+        }
+        const body = table.createTBody();
+        for (const [code, needed] of Object.entries(request.items)) {
+          const line = body.insertRow();
+          for (const value of [code, needed, state.free_stock[code] ?? 0, request.deficit[code] ?? 0]) cell(line, value);
+        }
+        detail.replaceChildren(table);
+      }
+      detail.colSpan = 4;
+      detail.className = reserved ? 'reserve-detail' : 'detail';
+    }
+  }
+  for (const [code, count] of Object.entries(state?.free_stock ?? {})) {
+    const row = stock.insertRow();
+    cell(row, code);
+    const quantity = cell(row, count);
+    if (count === 0) {
+      const zero = document.createElement('span');
+      zero.className = 'zero-stock';
+      zero.textContent = '0';
+      quantity.replaceChildren(zero);
+    }
+    if (previousStock && previousStock[code] !== count) quantity.classList.add('updated');
+  }
+}
+async function response(url, options) {
+  let result;
+  try { result = await fetch(url, {cache:'no-store', ...options}); }
+  catch { throw new Error('Нет связи с приложением. Проверьте, запущен ли сервер, и обновите страницу.'); }
+  if (!result.ok) {
+    const error = await result.json().catch(() => ({}));
+    const detail = typeof error.detail === 'string' && /[А-Яа-яЁё]/.test(error.detail) ? error.detail : '';
+    throw new Error(detail || 'Сервер не смог выполнить действие. Обновите страницу, проверьте состояние заявок и попробуйте снова.');
+  }
+  return result;
+}
+async function json(url, options) {
+  const result = await response(url, options);
+  try { return await result.json(); }
+  catch { throw new Error('Не удалось прочитать ответ сервера. Обновите страницу, чтобы получить текущие данные.'); }
+}
+async function run(errorId, operation, prefix = '', action = '') {
+  if (busy) return;
+  busy = true;
+  pendingAction = action;
+  if (action) byId('notice').textContent = '';
+  document.querySelectorAll('[role=alert]').forEach(el => el.textContent = '');
+  render();
+  try { await operation(); }
+  catch (error) { byId(errorId).textContent = prefix + (error instanceof TypeError ? 'Не удалось завершить действие. Обновите страницу и попробуйте снова.' : error.message); }
+  finally { pendingAction = ''; busy = false; render(); }
+}
+byId('statusFilter').onchange = render;
+byId('materialFilter').onchange = render;
+byId('file').onchange = render;
+byId('upload').onsubmit = event => {
+  event.preventDefault();
+  const file = byId('file').files[0];
+  if (!file) return;
+  run('uploadError', async () => {
+    const body = new FormData();
+    body.append('file', file);
+    state = await json('/api/import', {method:'POST', body});
+    byId('materialFilter').value = '';
+    byId('statusFilter').value = '';
+    expanded = null;
+  }, '', 'import');
+};
+byId('download').onclick = () => run('exportError', async () => {
+  const result = await response('/api/export');
+  const url = URL.createObjectURL(await result.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'result.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+run('uploadError', async () => { state = await json('/api/state'); });
+
+
+
+

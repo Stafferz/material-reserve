@@ -1,0 +1,162 @@
+import json
+from copy import deepcopy
+from uuid import uuid4
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+
+from allocation import Dataset, Session
+
+app = FastAPI(title="Резерв материалов")
+session: Session | None = None
+
+
+class ImportProblem(ValueError):
+    """Сообщение для диспетчера при отказе в импорте."""
+
+
+def unique_fields(pairs):
+    fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ImportProblem(f"Поле «{name}» указано дважды. Оставьте одно значение.")
+        fields[name] = value
+    return fields
+
+
+def invalid_constant(token):
+    raise ImportProblem(f"Недопустимое значение {token}")
+
+
+def explain_issue(issue, data):
+    path = list(issue["loc"])
+    if issue["type"] == "value_error":
+        return str(issue["ctx"]["error"])
+    location = "Входной файл"
+    if path[:1] == ["requests"] and len(path) >= 2 and isinstance(path[1], int):
+        index = path[1]
+        row = data["requests"][index]
+        location = f"Заявка №{index + 1} в списке"
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            location += f" («{row['id']}»)"
+        path = path[2:]
+    field = path[0] if path else None
+    hints = {
+        "id": "Укажите непустой текстовый номер в поле id.",
+        "priority": "Укажите приоритет целым числом от 1 до 3 в поле priority.",
+        "warehouse": "Укажите название склада текстом в поле warehouse.",
+        "requests": "В поле requests нужен список до 500 заявок в квадратных скобках.",
+        "items": "В поле items укажите от 1 до 20 материалов и количество каждого.",
+        "stock": "В поле stock укажите остатки по кодам материалов (до 100 кодов).",
+        "warehouses": "В поле warehouses укажите хотя бы один склад и его остатки.",
+    }
+    hint = hints.get(field, "Укажите данные в виде JSON-объекта в фигурных скобках.")
+    if path[-1:] == ["[key]"]:
+        hint = "Введите непустое название склада или код материала."
+    elif field in ("stock", "items", "warehouses") and len(path) > 1:
+        if field == "warehouses":
+            location = f"Склад «{path[1]}»"
+        if field == "warehouses" and len(path) == 2:
+            hint = "Укажите остатки в виде пар «код материала — количество»."
+        else:
+            minimum = 1 if field == "items" else 0
+            hint = f"Для материала «{path[-1]}» укажите целое число от {minimum} без кавычек."
+    return f"{location}. {hint}"
+
+
+@app.get("/api/state")
+async def state():
+    return {"filename": session.filename, **session.result(include_items=True)} if session else None
+
+
+@app.post("/api/import")
+async def import_file(file: UploadFile | None = File(None)):
+    global session
+    if file is None:
+        raise HTTPException(422, "Сначала выберите JSON-файл с исходными заявками и остатками.")
+    try:
+        contents = (await file.read()).decode("utf-8-sig")
+        if not contents.strip():
+            raise ImportProblem("Файл пуст. Выберите файл с заявками и остатками.")
+        data = json.loads(contents,
+                          object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+        if isinstance(data, dict) and "free_stock" in data and "requests" in data and "stock" not in data:
+            raise ImportProblem("Вы выбрали отчёт о распределении. Для новой смены загрузите исходный файл с заявками и начальными остатками, например demo.json.")
+        dataset = Dataset.model_validate(data)
+    except ValidationError as error:
+        issue = error.errors()[0]
+        raise HTTPException(422, explain_issue(issue, data)) from error
+    except UnicodeDecodeError as error:
+        raise HTTPException(400, "Сохраните исходный JSON-файл в кодировке UTF-8 и загрузите снова.") from error
+    except json.JSONDecodeError as error:
+        raise HTTPException(400, f"Ошибка в записи JSON (строка {error.lineno}, столбец {error.colno}). Проверьте кавычки, запятые и скобки в этом месте.") from error
+    except RecursionError as error:
+        raise HTTPException(400, "Слишком много вложенных объектов. Проверьте структуру файла по примеру demo.json.") from error
+    except ImportProblem as error:
+        raise HTTPException(400, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(400, "Проверьте длину чисел в файле и загрузите его снова.") from error
+    session = Session(dataset, file.filename)
+    session.revision = uuid4().hex
+    return await state()
+
+
+@app.get("/api/requests/{key:path}/cancel-preview")
+async def preview_cancel(key: str):
+    if not session or key not in session.requests:
+        raise HTTPException(404, "Заявка не найдена. Обновите страницу.")
+    forecast = deepcopy(session)
+    try:
+        forecast.cancel(key)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return {
+        "revision": session.revision,
+        "released": session.requests[key].items,
+        "allocated": [k for k in forecast.requests if session.status[k] == "waiting"
+                      and forecast.status[k] == "reserved"],
+        "free_stock": forecast.free,
+    }
+
+
+@app.post("/api/requests/{key:path}/cancel")
+async def cancel(key: str, revision: str | None = None):
+    if revision is not None and (not session or revision != session.revision):
+        raise HTTPException(409, "Данные смены изменились. Обновите страницу и проверьте прогноз ещё раз.")
+    if not session or key not in session.requests:
+        raise HTTPException(404, "Заявка не найдена")
+    try:
+        session.cancel(key)
+        session.revision = uuid4().hex
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return await state()
+
+
+@app.get("/api/export")
+async def export():
+    if not session:
+        raise HTTPException(409, "Сначала загрузите набор")
+    return JSONResponse(session.result(), headers={
+        "Content-Disposition": 'attachment; filename="result.json"'
+    })
+
+
+frontend = Path(__file__).parent / "frontend"
+
+
+@app.get("/", include_in_schema=False)
+async def home():
+    index = frontend / "index.html"
+    if index.is_file():
+        return FileResponse(index)
+    return RedirectResponse("/docs")
+
+
+app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+
+
+

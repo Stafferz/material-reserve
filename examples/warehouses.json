@@ -1,0 +1,1 @@
+{"warehouses":{"Центр":{"ONT":1,"CORD":2},"Север":{"ONT":2,"CORD":0}},"requests":[{"id":"R1","priority":1,"warehouse":"Центр","items":{"ONT":2,"CORD":1}},{"id":"R2","priority":2,"warehouse":"Север","items":{"ONT":2,"CORD":1}}]}

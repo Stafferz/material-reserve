@@ -1,0 +1,121 @@
+import re
+from typing import Annotated
+
+from pydantic import BaseModel, Field, model_validator
+
+Code = Annotated[str, Field(min_length=1)]
+Quantity = Annotated[int, Field(strict=True, gt=0)]
+Balance = Annotated[int, Field(strict=True, ge=0)]
+
+
+class Request(BaseModel):
+    warehouse: Code | None = None
+    id: Code
+    priority: Annotated[int, Field(strict=True, ge=1, le=3)]
+    items: Annotated[dict[Code, Quantity], Field(min_length=1, max_length=20)]
+
+
+class Dataset(BaseModel):
+    stock: Annotated[dict[Code, Balance], Field(max_length=100)] | None = None
+    warehouses: Annotated[dict[Code, dict[Code, Balance]], Field(min_length=1)] | None = None
+    requests: Annotated[list[Request], Field(max_length=500)]
+
+    @model_validator(mode="after")
+    def check_keys(self):
+        if len({r.id for r in self.requests}) != len(self.requests):
+            raise ValueError("Повторяется номер заявки")
+        if (self.stock is None) == (self.warehouses is None):
+            raise ValueError("Укажите stock для одного склада или warehouses для нескольких")
+        codes = set(self.stock or {})
+        for inventory in (self.warehouses or {}).values():
+            codes.update(inventory)
+        for request in self.requests:
+            if self.warehouses and request.warehouse not in self.warehouses:
+                raise ValueError(f"{request.id}: укажите существующий склад назначения")
+            if self.stock is not None and request.warehouse is not None:
+                raise ValueError("Для назначения склада используйте warehouses")
+            codes.update(request.items)
+        if len(codes) > 100:
+            raise ValueError("В наборе больше 100 материалов")
+        return self
+
+
+def order(request):
+    parts = re.split(r"([0-9]+)", request.id)
+    # Compare numeric segments by magnitude without converting IDs to integers.
+    for i in range(1, len(parts), 2):
+        digits = parts[i].lstrip("0") or "0"
+        parts[i] = (len(digits), digits)
+    return request.priority, tuple(parts), request.id
+
+
+class Session:
+    def __init__(self, dataset, filename):
+        self.filename = filename
+        self.by_warehouse = {name: stock.copy() for name, stock in (dataset.warehouses or {}).items()}
+        self.sources = {}
+        self.free = dict(dataset.stock or {})
+        for inventory in self.by_warehouse.values():
+            for code, count in inventory.items():
+                self.free[code] = self.free.get(code, 0) + count
+        self.requests = {r.id: r for r in sorted(dataset.requests, key=order)}
+        self.status = dict.fromkeys(self.requests, "waiting")
+        self.allocate()
+
+    def deficit(self, request):
+        return {code: qty - self.free.get(code, 0) for code, qty in request.items.items()
+                if qty > self.free.get(code, 0)}
+
+    def allocate(self):
+        for key, request in self.requests.items():
+            if self.status[key] == "waiting" and not self.deficit(request):
+                for code, qty in request.items.items():
+                    self.free[code] -= qty
+                    if self.by_warehouse:
+                        self.reserve_from_warehouses(request, code, qty)
+                self.status[key] = "reserved"
+
+    def reserve_from_warehouses(self, request, code, needed):
+        destination = request.warehouse
+        donors = [destination, *(name for name in sorted(self.by_warehouse) if name != destination)]
+        for name in donors:
+            inventory = self.by_warehouse[name]
+            take = min(needed, inventory.get(code, 0))
+            if take:
+                inventory[code] -= take
+                self.sources.setdefault(request.id, []).append((name, code, take))
+                needed -= take
+            if needed == 0:
+                break
+
+    def cancel(self, key):
+        if self.status[key] != "reserved":
+            raise ValueError("У заявки нет действующего резерва")
+        for code, qty in self.requests[key].items.items():
+            self.free[code] += qty
+        for name, code, qty in self.sources.pop(key, []):
+            self.by_warehouse[name][code] += qty
+        self.status[key] = "cancelled"
+        self.allocate()
+
+    def result(self, *, include_items=False):
+        result = {
+            "free_stock": self.free.copy(),
+            "requests": [
+                {"id": key, "priority": request.priority, "status": self.status[key],
+                 **({"items": request.items.copy()} if include_items else {}),
+                 **({"warehouse": request.warehouse} if self.by_warehouse else {}),
+                 "deficit": self.deficit(request) if self.status[key] == "waiting" else {}}
+                for key, request in self.requests.items()
+            ],
+        }
+        if self.by_warehouse:
+            result["warehouses"] = self.by_warehouse
+            result["transfers"] = [
+                {"request": key, "source": name, "destination": self.requests[key].warehouse,
+                 "material": code, "quantity": qty}
+                for key, sources in self.sources.items() for name, code, qty in sources
+                if name != self.requests[key].warehouse
+            ]
+        return result
+

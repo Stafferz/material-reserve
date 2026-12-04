@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Резерв материалов</title><link rel="stylesheet" href="./styles.css"><script defer src="./app.js"></script>
+<header><svg width="94" height="48" viewBox="0 0 117 60" aria-hidden="true" focusable="false" style="flex:none"><defs><g id="side-jacket">
+  <path fill="#ac70ff" d="M22 5h14l3 27-10 10-11-15z"/>
+  <path fill="#ff4f12" d="M25.8 9h6.4l-1.8 4 1.7 14-3.1 5-3.1-5 1.7-14z"/>
+  <path fill="#ca9fff" d="m23 4 6 4-4 6-4-7zm12 0-6 4 4 6 4-7z"/>
+  <path fill="#16161e" stroke="#9b94ad" stroke-width="1.1" stroke-linejoin="round" d="m21 4-10 5q-3 1-4 6L3 47l7 1 4-21-2 26q8 2 14-4l3-7q2 10 15 11l-1-23 4 18 7-2-5-32q-1-4-4-5L36 4l-7 30z"/>
+  <path fill="#43404c" d="m21 4-6 4 3 5-3 2 14 21zm15 0 6 4-3 5 3 2-13 21z"/>
+  <path fill="none" stroke="#706b7b" stroke-width="1.4" d="m29 36-2 8m-12-7 7 2m14-1 6-2m-5-14 6-1"/>
+  <circle cx="29" cy="37" r="1.45" fill="#aba5b3"/>
+</g></defs><use href="#side-jacket"/><use href="#side-jacket" x="59"/><g transform="translate(29.5 0)">
+  <path fill="#101014" d="M22 5h14l3 27-10 10-11-15z"/>
+  
+  <path fill="#36323d" d="m23 4 6 4-4 6-4-7zm12 0-6 4 4 6 4-7z"/><path fill="#ff4f12" d="M22.8 8.6q-.8-.4-.8.6v6q0 1 .8.6l6.2-2.7 6.2 2.7q.8.4.8-.6v-6q0-1-.8-.6L29 11.3z"/><rect x="27.9" y="10.6" width="2.2" height="3.4" rx=".7" fill="#ff894b"/>
+  <path fill="#821dff" stroke="#b48aff" stroke-width="1.1" stroke-linejoin="round" d="m21 4-10 5q-3 1-4 6L3 47l7 1 4-21-2 26q8 2 14-4l3-7q2 10 15 11l-1-23 4 18 7-2-5-32q-1-4-4-5L36 4l-7 30z"/>
+  <path fill="#aa69ff" d="m21 4-6 4 3 5-3 2 14 21zm15 0 6 4-3 5 3 2-13 21z"/>
+  <path fill="none" stroke="#4d009f" stroke-width="1.4" d="m29 36-2 8m-12-7 7 2m14-1 6-2m-5-14 6-1"/>
+  <circle cx="29" cy="37" r="1.45" fill="#1a1026"/>
+</g></svg> <span class="brand-title"><strong aria-label="Пиджачки"><span aria-hidden="true">Пид<svg viewBox="251 0 145 91" width="43" height="29" style="vertical-align:-.12em" aria-hidden="true">
+<path fill="#a667ff" stroke="#f4eaff" stroke-width="5" d="M263 5q-7-4-7 5v70q0 9 8 5l53-25h13l53 25q8 4 8-5V10q0-9-8-5l-53 25h-13z"/>
+<g stroke="#ead8ff" stroke-width="8" stroke-linecap="round" fill="none">
+<path d="m266 9 42 35-42 36m115-71-42 35 42 36"/>
+
+</g>
+<path d="M319 37 C314 30 307 22 307 13 C307 0 340 0 340 13 C340 22 333 30 328 37 Z" fill="none" stroke="#ff652e" stroke-width="5" stroke-linejoin="round"/><path d="M320 49h7l4 26-7.5 12-7.5-12z" fill="#ff4f12" stroke="#faf8ff" stroke-width="2"/>
+<path d="M314 34q9-4 18 0l-1 20q-8 4-16 0z" fill="#ff4f12"/>
+</svg>ачки</span></strong><small>Диспетчер монтажных работ</small></span><button type="button" id="theme-toggle">Тёмная тема</button></header>
+<main><div class="page-head"><h1>Резерв материалов</h1><button id="download" disabled>Скачать результат ↓</button></div><p id="exportError" role="alert"></p>
+<section class="import"><div><h2>Загрузить данные смены</h2><p>Загрузите JSON. Система распределит материалы по приоритету, начиная с 1. Новый файл заменит текущий набор.</p></div><form id="upload"><input type="file" id="file" accept=".json,application/json" aria-label="Выберите JSON-файл"><button id="submit" disabled>Загрузить</button><p id="current"></p></form>
+<p role="alert" id="uploadError"></p></section>
+<div class="metrics"><article><span>Всего заявок</span><strong id="totalCount">—</strong></article><article class="ready"><span>С резервом</span><strong id="reservedCount">—</strong></article><article class="wait"><span>Ждут материалов</span><strong id="waitingCount">—</strong></article><article><span>Резерв отменён</span><strong id="cancelledCount">—</strong></article></div><div class="grid"><section><h2>Монтажные заявки</h2><div class="filters"><label>Статус <select id="statusFilter"><option value="">Все статусы</option><option value="reserved">Зарезервировано</option><option value="waiting">Ожидает</option><option value="cancelled">Резерв отменён</option></select></label><label>Материал <select id="materialFilter"><option value="">Все материалы</option></select></label></div><p id="summary"></p><p id="notice" role="status"></p><div class="scroll"><table><thead><tr><th>Заявка</th><th>Приоритет</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="requests"></tbody></table></div><p id="cancelError" role="alert"></p></section>
+<section><h2>Свободные остатки</h2><p>Доступно для новых резервов по всем складам.</p><table><thead><tr><th>Материал</th><th>Количество</th></tr></thead><tbody id="stock"></tbody></table></section></div>
+<section id="logistics" hidden><h2>Склады и перемещения</h2><p>Для заявки сначала используется запас её склада. В таблице перемещений показано, что потребуется привезти до выезда бригады.</p><h3>Остатки по складам</h3><div class="scroll"><table><thead><tr><th>Склад</th><th>Материал</th><th>Свободно</th></tr></thead><tbody id="localStock"></tbody></table></div><h3>План перемещений</h3><div class="scroll"><table><thead><tr><th>Заявка</th><th>Откуда</th><th>Куда</th><th>Материал</th><th>Количество</th></tr></thead><tbody id="transfers"></tbody></table></div></section></main><dialog id="preview" aria-labelledby="previewTitle"><h2 id="previewTitle"></h2><dl><dt>Освободятся материалы</dt><dd id="released"></dd><dt>Получат полный резерв</dt><dd id="allocated"></dd><dt>Свободные остатки после отмены</dt><dd id="remaining"></dd></dl><form method="dialog"><button autofocus>Оставить резерв</button><button type="button" id="confirmCancel">Подтвердить отмену</button></form></dialog></html>
+
+
+

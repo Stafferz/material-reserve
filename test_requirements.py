@@ -1,0 +1,132 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+
+import main
+
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.setattr(main, "session", None)
+    with TestClient(main.app) as client:
+        yield client
+
+
+def upload(api, content):
+    if not isinstance(content, bytes):
+        content = json.dumps(content, ensure_ascii=False).encode("utf-8")
+    return api.post("/api/import", files={"file": ("sample.json", content)})
+
+
+def request(key, priority=1, **items):
+    return {"id": key, "priority": priority, "items": items}
+
+
+def test_order_and_atomic_reservation(api):
+    data = {"stock": {"A": 1, "B": 0, "C": 1}, "requests": [
+        request("R1", 3, C=1), request("R0", 2, A=1), request("R10", A=1),
+        request("R2", A=1), request("R3", 2, C=1), request("R01", A=1, B=1)]}
+    result = upload(api, data).json()
+    rows = result["requests"]
+    assert [r["id"] for r in rows] == ["R01", "R2", "R10", "R0", "R3", "R1"]
+    assert [r["status"] for r in rows] == [
+        "waiting", "reserved", "waiting", "waiting", "reserved", "waiting"]
+    assert rows[0]["deficit"] == {"A": 1, "B": 1}
+    assert result["free_stock"] == {"A": 0, "B": 0, "C": 0}
+    assert api.post("/api/requests/R01/cancel").status_code == 409
+    final = api.post("/api/requests/R2/cancel").json()
+    assert [r["status"] for r in final["requests"]] == [
+        "waiting", "cancelled", "reserved", "waiting", "reserved", "waiting"]
+
+
+@pytest.mark.parametrize("bad", [
+    b"\xff", b"[]", b'{"stock":{"A":0,"A":1},"requests":[]}',
+    b'{"stock":{},"requests":[],"meta":NaN}', {"stock": {"A": -1}, "requests": []},
+    {"stock": {"A": True}, "requests": []},
+    {"stock": {}, "requests": [request("R", A=0)]},
+    {"stock": {}, "requests": [request("R", 4, A=1)]},
+    {"stock": {}, "requests": [request("R", A=1), request("R", A=1)]},
+    {"stock": {str(i): 1 for i in range(101)}, "requests": []},
+    {"stock": {}, "requests": [request(str(i), A=1) for i in range(501)]},
+    {"stock": {}, "requests": [request("R", **{str(i): 1 for i in range(21)})]},
+])
+def test_bad_import_preserves_cancelled_state(api, bad):
+    upload(api, {"stock": {"A": 1}, "requests": [request("R", A=1)]}).raise_for_status()
+    before = api.post("/api/requests/R/cancel").json()
+    response = upload(api, bad)
+    assert response.status_code in (400, 422)
+    assert response.json()["detail"]
+    assert api.get("/api/state").json() == before
+
+
+def test_limits_replacement_and_repeatability(api):
+    stock = {f"M{i}": 50 for i in range(100)}
+    requests = [request(f"R{i}", **{f"M{20*(i%5)+j}": 1 for j in range(20)})
+                for i in range(500)]
+    data = {"stock": stock, "requests": requests[::-1]}
+    exports = []
+    for _ in range(2):
+        before = upload(api, data).json()
+        assert len(before["requests"]) == 500
+        assert sum(r["status"] == "reserved" for r in before["requests"]) == 250
+        assert before["free_stock"] == dict.fromkeys(stock, 0)
+        after = api.post("/api/requests/R0/cancel").json()
+        assert after["requests"][250]["status"] == "reserved"
+        assert after["free_stock"] == before["free_stock"]
+        exports.append(api.get("/api/export").content)
+    assert exports[0] == exports[1]
+
+
+def test_empty_state_utf8_export_and_double_click(api):
+    assert api.get("/api/export").status_code == 409
+    assert api.post("/api/import").status_code == 422
+    assert api.post("/api/requests/missing/cancel").status_code == 404
+    upload(api, {"stock": {"Кабель": 1}, "requests": [request("Р/1", Кабель=1)]}).raise_for_status()
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda _: api.post("/api/requests/Р%2F1/cancel"), range(2)))
+    assert sorted(response.status_code for response in replies) == [200, 409]
+    export = api.get("/api/export")
+    assert "attachment" in export.headers["content-disposition"]
+    assert export.headers["content-type"].startswith("application/json")
+    assert json.loads(export.content.decode("utf-8"))["free_stock"] == {"Кабель": 1}
+
+@pytest.mark.parametrize("stock", [{"stock": {"ONT": 2}}, {"warehouses": {"Центр": {"ONT": 2}}}])
+def test_export_import_explained(api, stock):
+    row = request("R1", ONT=1)
+    if "warehouses" in stock:
+        row["warehouse"] = "Центр"
+    before = upload(api, {**stock, "requests": [row]}).json()
+    report = api.get("/api/export").content
+    error = upload(api, report)
+    assert error.status_code == 400
+    assert "отчёт о распределении" in error.json()["detail"]
+    assert api.get("/api/state").json() == before
+
+
+@pytest.mark.parametrize(("data", "fragment"), [
+    (b"", "Файл пуст"), (b"{", "строка 1"), (b"\xff", "UTF-8"),
+    ({"stock": {}, "requests": [{"id": "R77", "priority": 1}]}, "R77»). В поле items"),
+    ({"stock": {"CORD": -1}, "requests": []}, "«CORD» укажите целое число от 0"),
+    ({"stock": {}, "requests": [request("R1", 4, ONT=1)]}, "от 1 до 3"),
+])
+def test_import_explains_correction(api, data, fragment):
+    assert fragment in upload(api, data).json()["detail"]
+
+@pytest.mark.parametrize("filename,key", [("demo.json", "R101"), ("warehouses.json", "R1")])
+def test_cancel_forecast(api, filename, key):
+    from pathlib import Path
+    raw = (Path(__file__).parent / "examples" / filename).read_bytes()
+    before = upload(api, raw).json()
+    path = "/api/requests/" + key
+    forecast = api.get(path + "/cancel-preview").json()
+    assert api.get("/api/state").json() == before
+    token = {"revision": forecast["revision"]}
+    after = api.post(path + "/cancel", params=token).json()
+    assert after["free_stock"] == forecast["free_stock"]
+    assert forecast["allocated"] == (["R102"] if key == "R101" else ["R2"])
+    assert all(r["status"] == "reserved" for r in after["requests"] if r["id"] in forecast["allocated"])
+    upload(api, raw).raise_for_status()
+    assert api.post(path + "/cancel", params=token).status_code == 409
+    assert api.get("/api/state").json() == before
