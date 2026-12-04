@@ -90,23 +90,34 @@ class Session:
             if needed == 0:
                 break
 
-    def cancel(self, key):
-        if self.status[key] != "reserved":
-            raise ValueError("У заявки нет действующего резерва")
+    def release(self, key):
+
         for code, qty in self.requests[key].items.items():
             self.free[code] += qty
         for name, code, qty in self.sources.pop(key, []):
             self.by_warehouse[name][code] += qty
+        self.status[key] = "waiting"
+
+    def cancel(self, key):
+        if self.status[key] != "reserved":
+            raise ValueError("У заявки нет действующего резерва")
+        self.release(key)
         self.actions.append(["cancel", key])
         self.status[key] = "cancelled"
         self.allocate()
 
-    def reopen(self, key):
+    def reopen(self, key, *, legacy=False):
         if self.status.get(key) != "cancelled":
             raise ValueError("Вернуть в работу можно только отменённую заявку.")
+        if not legacy:
+            # Reconsider the lower-ranked suffix, keeping earlier reservations intact.
+            rank = order(self.requests[key])
+            for other, request in self.requests.items():
+                if self.status[other] == "reserved" and order(request) > rank:
+                    self.release(other)
         self.status[key] = "waiting"
         self.allocate()
-        self.actions.append(["reopen", key])
+        self.actions.append(["legacy_reopen" if legacy else "reopen", key])
 
     def result(self, *, include_items=False):
         result = {
@@ -128,6 +139,7 @@ class Session:
                 if name != self.requests[key].warehouse
             ]
         return result
+
 
 
 

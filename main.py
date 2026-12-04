@@ -88,7 +88,7 @@ async def import_file(file: UploadFile | None = File(None)):
         if isinstance(data, dict) and "restore" in data:
             report = dict(data)
             saved = report.pop("restore")
-            if not isinstance(saved, dict) or saved.get("version") not in (1, 2):
+            if not isinstance(saved, dict) or saved.get("version") not in (1, 2, 3):
                 raise ImportProblem("Неизвестная версия сохранённой смены.")
             if saved["version"] == 1:
                 cancelled = saved.get("cancelled")
@@ -110,8 +110,8 @@ async def import_file(file: UploadFile | None = File(None)):
             operation, key = entry
             if operation == "cancel" and restored.status.get(key) == "reserved":
                 restored.cancel(key)
-            elif operation == "reopen" and restored.status.get(key) == "cancelled":
-                restored.reopen(key)
+            elif operation in ("reopen", "legacy_reopen") and restored.status.get(key) == "cancelled":
+                restored.reopen(key, legacy=saved["version"] == 2 or operation == "legacy_reopen")
             else:
                 raise ImportProblem("Неверная последовательность действий в сохранённой смене.")
         if report is not None and report != restored.result():
@@ -185,7 +185,7 @@ async def export(resumable: bool = False):
     result = session.result()
     name = "result.json"
     if resumable:
-        result["restore"] = {"version": 2, "dataset": session.dataset.model_dump(exclude_none=True),
+        result["restore"] = {"version": 3, "dataset": session.dataset.model_dump(exclude_none=True),
                              "actions": session.actions}
         name = "shift.json"
     return JSONResponse(result, headers={
@@ -205,6 +205,7 @@ async def home():
 
 
 app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+
 
 
 

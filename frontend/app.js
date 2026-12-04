@@ -97,10 +97,13 @@ function render() {
       reopen.textContent = 'Вернуть в работу';
       reopen.disabled = busy;
       reopen.onclick = () => run('cancelError', async () => {
+        const previous = new Set(state.requests.filter(r => r.status === 'reserved').map(r => r.id));
         state = await json('/api/requests/' + encodeURIComponent(request.id) + '/reopen', {method:'POST'});
+        const displaced = state.requests.filter(r => previous.has(r.id) && r.status === 'waiting');
         const updated = state.requests.find(row => row.id === request.id);
         byId('notice').textContent = 'Заявка ' + request.id + ' снова в работе. ' +
-          (updated.status === 'reserved' ? 'Полный комплект зарезервирован.' : 'Ожидает свободных материалов.');
+          (updated.status === 'reserved' ? 'Полный комплект зарезервирован.' : 'Ожидает свободных материалов.') +
+          (displaced.length ? ' Теперь ожидают материалы: ' + displaced.map(r => r.id).join(', ') + '.' : '');
       });
       action.append(reopen);
       continue;
@@ -242,6 +245,7 @@ const download = resumable => run('exportError', async () => {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
 run('uploadError', async () => { state = await json('/api/state'); });
+
 
 
 

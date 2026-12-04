@@ -149,6 +149,29 @@ def test_reopen_and_resume(api, stock, expected):
     upload(api, {"stock": {"A": stock}, "requests": [request("R1", A=1), request("R2", A=1)]})
     api.post("/api/requests/R1/cancel").raise_for_status()
     final = api.post("/api/requests/R1/reopen").json()
-    assert [r["status"] for r in final["requests"]] == [expected, "reserved"]
+    assert [r["status"] for r in final["requests"]] == ["reserved", expected]
     assert api.post("/api/requests/R1/reopen").status_code == 409
     assert upload(api, api.get("/api/export?resumable=true").json()).json() == final
+
+
+@pytest.mark.parametrize("filename,key", [("demo.json", "R101"), ("warehouses.json", "R1")])
+def test_priority_round_trip(api, filename, key):
+    from pathlib import Path
+    initial = upload(api, (Path(__file__).parent / "examples" / filename).read_bytes()).json()
+    for _ in range(3):
+        api.post(f"/api/requests/{key}/cancel").raise_for_status()
+        assert api.post(f"/api/requests/{key}/reopen").json() == initial
+    assert upload(api, api.get("/api/export?resumable=true").json()).json() == initial
+
+
+def test_old_reopened_shift_round_trip(api):
+    dataset = {"stock": {"A": 1}, "requests": [request("R1", A=1), request("R2", A=1)]}
+    upload(api, dataset)
+    api.post("/api/requests/R1/cancel")
+    old = api.get("/api/export?resumable=true").json()
+    old["restore"]["version"] = 2
+    old["restore"]["actions"].append(["reopen", "R1"])
+    old["requests"][0].update(status="waiting", deficit={"A": 1})
+    restored = upload(api, old)
+    restored.raise_for_status()
+    assert upload(api, api.get("/api/export?resumable=true").json()).json() == restored.json()
