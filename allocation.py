@@ -99,9 +99,10 @@ class Session:
         self.status[key] = "waiting"
 
     def cancel(self, key):
-        if self.status[key] != "reserved":
-            raise ValueError("У заявки нет действующего резерва")
-        self.release(key)
+        if self.status[key] == "cancelled":
+            raise ValueError("Заявка уже отменена.")
+        if self.status[key] == "reserved":
+            self.release(key)
         self.actions.append(["cancel", key])
         self.status[key] = "cancelled"
         self.allocate()
@@ -139,7 +140,3 @@ class Session:
                 if name != self.requests[key].warehouse
             ]
         return result
-
-
-
-

@@ -35,7 +35,7 @@ def test_order_and_atomic_reservation(api):
         "waiting", "reserved", "waiting", "waiting", "reserved", "waiting"]
     assert rows[0]["deficit"] == {"A": 1, "B": 1}
     assert result["free_stock"] == {"A": 0, "B": 0, "C": 0}
-    assert api.post("/api/requests/R01/cancel").status_code == 409
+    assert api.get("/api/requests/R01/cancel-preview").json()["released"] == {}
     final = api.post("/api/requests/R2/cancel").json()
     assert [r["status"] for r in final["requests"]] == [
         "waiting", "cancelled", "reserved", "waiting", "reserved", "waiting"]
@@ -270,3 +270,20 @@ def test_unreadable_identifier_does_not_replace_shift(api):
     assert error.status_code == 400
     assert "дважды" in error.json()["detail"]
     assert api.get("/api/state").json() == before
+
+
+@pytest.mark.parametrize("release_stock,expected", [(False, "waiting"), (True, "reserved")])
+def test_cancel_waiting_and_resume(api, release_stock, expected):
+    upload(api, {"stock": {"A": 1}, "requests": [request("R1", A=1), request("R2", A=1)]})
+    state = api.post("/api/cancel", params={"key": "R2"}).json()
+    assert [r["status"] for r in state["requests"]] == ["reserved", "cancelled"]
+    assert state["free_stock"] == {"A": 0}
+    assert api.post("/api/cancel", params={"key": "R2"}).status_code == 409
+    if release_stock:
+        released = api.post("/api/cancel", params={"key": "R1"}).json()
+        assert released["free_stock"] == {"A": 1}
+    saved = api.get("/api/export?resumable=true").json()
+    upload(api, saved).raise_for_status()
+    final = api.post("/api/reopen", params={"key": "R2"}).json()
+    assert final["requests"][1]["status"] == expected
+    assert final["free_stock"] == {"A": 0}

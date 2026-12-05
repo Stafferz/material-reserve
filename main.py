@@ -117,7 +117,7 @@ async def import_file(file: UploadFile | None = File(None)):
             if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[1], str):
                 raise ImportProblem("Повреждена запись истории смены.")
             operation, key = entry
-            if operation == "cancel" and restored.status.get(key) == "reserved":
+            if operation == "cancel" and restored.status.get(key) in ("reserved", "waiting"):
                 restored.cancel(key)
             elif operation in ("reopen", "legacy_reopen") and restored.status.get(key) == "cancelled":
                 restored.reopen(key, legacy=saved["version"] == 2 or operation == "legacy_reopen")
@@ -158,7 +158,7 @@ async def preview_cancel(key: str, revision: str | None = None):
         raise HTTPException(409, str(error)) from error
     return {
         "revision": session.revision,
-        "released": session.requests[key].items,
+        "released": session.requests[key].items if session.status[key] == "reserved" else {},
         "allocated": [k for k in forecast.requests if session.status[k] == "waiting"
                       and forecast.status[k] == "reserved"],
         "free_stock": forecast.free,
@@ -221,9 +221,3 @@ async def home():
 
 
 app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
-
-
-
-
-
-
