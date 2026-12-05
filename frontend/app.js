@@ -94,8 +94,10 @@ function showChangePreview(request, forecast, action) {
   }
   function addRequests(label, ids) {
     const affected = new Set(ids);
-    addTable(label, ['Заявка', 'Приоритет', 'Склад заявки'], state.requests
-      .filter(row => affected.has(row.id)).map(row => [row.id, row.priority, row.warehouse || '—']));
+    const headers = ['Заявка', 'Приоритет'];
+    if (state.warehouses) headers.push('Склад заявки');
+    addTable(label, headers, state.requests
+      .filter(row => affected.has(row.id)).map(row => state.warehouses ? [row.id, row.priority, row.warehouse] : [row.id, row.priority]));
   }
   const count = forecast.allocated.length;
   const before = state.free_stock;
@@ -125,6 +127,10 @@ function showChangePreview(request, forecast, action) {
   }
   byId('dismissPreview').textContent = t('Оставить как есть');
   confirm.textContent = t(reopening ? 'Подтвердить возврат' : 'Подтвердить отмену');
+  dialog.onclose = () => {
+    const trigger = byId('action-' + request.id);
+    (trigger && !trigger.disabled ? trigger : byId('requestsTitle')).focus({preventScroll:true});
+  };
   dialog.showModal();
   dialog.querySelector('.preview-body').scrollTop = 0;
   confirm.onclick = () => {
@@ -238,7 +244,12 @@ function renderStock(previousStock = null) {
 
 function render() {
   byId('selectedFile').textContent = byId('file').files[0]?.name || t('Файл не выбран');
-  byId('notice').textContent = notice();
+  const message = notice();
+  const banner = byId('notice');
+  if (banner.textContent !== message) {
+    banner.textContent = message;
+    for (const animation of banner.getAnimations()) animation.currentTime = 0;
+  }
   if (activeError) byId(activeError.id).textContent = activeError.prefix + errorText(activeError.message);
   byId('current').textContent = state ? t('Текущий файл — ') + state.filename : t('Выберите JSON-файл с заявками и остатками.');
   progressButton(byId('submit'), pendingAction === 'import', t('Загрузить'), t('Загружаем…'));
@@ -279,7 +290,7 @@ function render() {
     r.id.toLowerCase().includes(byId('requestSearch').value.trim().toLowerCase()) &&
     (!byId('statusFilter').value || r.status === byId('statusFilter').value) &&
     (!material.value || Object.hasOwn(r.items, material.value)));
-  const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value || byId('requestWarehouse').value);
+  const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value.trim() || byId('requestWarehouse').value.trim());
   byId('resetFilters').hidden = !filtered;
   if (state && !visible.length) cell(requests.insertRow(), filtered ? t('По вашим условиям заявок нет') : t('В этом файле нет заявок')).colSpan = 4;
   if (state) byId('summary').textContent = t('Показано ') + visible.length + t(' из ') + state.requests.length;
@@ -304,6 +315,7 @@ function render() {
       reopen.textContent = t('Вернуть в работу');
       reopen.disabled = busy;
       reopen.addEventListener('click', event => event.stopPropagation());
+      reopen.id = 'action-' + request.id;
       reopen.onclick = () => run('cancelError', async () => {
         const forecast = await json(actionUrl('reopen-preview', request.id));
         showChangePreview(request, forecast, 'reopen');
@@ -329,6 +341,7 @@ function render() {
     toggle.id = 'materials-' + request.id;
     if (reserved || waiting) {
       const cancel = document.createElement('button');
+      cancel.id = 'action-' + request.id;
       cancel.disabled = busy;
       progressButton(cancel, pendingAction === 'cancel-' + request.id, waiting ? t('Отменить заявку') : t('Отменить резерв'), t('Открываем прогноз…'));
       action.append(' ', cancel);
@@ -403,7 +416,10 @@ async function run(errorId, operation, prefix = '', action = '') {
   render();
   try { await operation(); }
   catch (error) { activeError = {id: errorId, prefix, message: error instanceof TypeError ? 'Не удалось завершить действие. Обновите страницу и попробуйте снова.' : error.message}; }
-  finally { pendingAction = ''; busy = false; render(); }
+  finally {
+    pendingAction = ''; busy = false; render();
+    if (activeError?.id === 'cancelError') byId('cancelError').scrollIntoView({block:'center'});
+  }
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 byId('stockSearch').oninput = () => renderStock();

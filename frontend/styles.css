@@ -17,7 +17,7 @@ button:enabled:hover,select:hover{border-color:var(--accent)}button:disabled,inp
 main{width:min(97%,1760px);margin:auto;padding:12px 0 32px}.page-head,.filters,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .page-head{justify-content:space-between;margin-bottom:10px}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,2.4vw,36px);letter-spacing:-.055em;line-height:1.08}h2{font-size:20px;letter-spacing:-.035em}h3{margin:10px 0 4px}section>p,.import p,.filters label,#summary{color:var(--muted);font-size:14px}
 section,.metrics button{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
-.import{display:grid;grid-template-columns:1fr 1fr;gap:8px 3%;align-items:center;background:var(--tint);border-color:transparent}.import h2{margin-bottom:5px}.import input{min-width:0;max-width:100%;flex:1}.import form{background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:8px 10px;gap:4px 8px}.import #current{flex-basis:100%;overflow-wrap:anywhere}
+.import{display:grid;grid-template-columns:1fr 1fr;gap:8px 3%;align-items:center;background:var(--tint);border-color:transparent}.import h2{margin-bottom:5px}.import input{min-width:0;max-width:100%;flex:1}.import form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;gap:4px 8px}.import #current{flex-basis:100%;overflow-wrap:anywhere}
 #submit{background:#6830bb;color:white;border-color:transparent}#download{font-weight:600}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.metrics button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px}.metrics span{font-size:14px;font-weight:600}.metrics strong{font-size:24px;line-height:1;font-variant-numeric:tabular-nums}.metrics .ready,.reserved{background:var(--mint);color:var(--green)}.metrics .wait,.waiting{background:var(--amber);color:var(--brown)}
 .grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(240px,1fr);gap:10px;align-items:start}.filters{gap:6px 10px;margin:8px 0}.filters label{display:grid;gap:4px}.filters select{max-width:100%;font-size:14px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{background:var(--soft);color:var(--muted);font-weight:600}td:first-child{font-weight:600}td button{font-size:13px;margin:1px 0}.toggle:hover,.detail,.reserve-detail{background:var(--soft)}.badge{display:inline-block;padding:3px 9px;border-radius:20px;font-size:12px;font-weight:600}.cancelled,.zero-stock{background:var(--soft);color:var(--muted)}#stock td:last-child{text-align:right;font-variant-numeric:tabular-nums}#logistics{margin-top:10px}#notice:not(:empty),[role=alert]:not(:empty){padding:10px 12px;margin:10px 0;border-left:3px solid var(--accent);background:var(--soft)}[role=alert]:not(:empty){border-color:#e46646}p:empty{display:none}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 @media(max-width:900px){.grid,.import{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}}
@@ -112,3 +112,14 @@ header { background:var(--header,#241935); border-bottom-color:var(--stripe,#aa8
 #previewDetails details { margin-top:8px; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
 #previewDetails summary { cursor:pointer; padding:8px; font-weight:600; }
 #previewDetails table { margin:0; table-layout:fixed; font-variant-numeric:tabular-nums; }
+
+.badge, .scroll th { white-space:nowrap; }
+.filters select { width:100%; min-width:0; }
+.filters label { min-width:0; max-width:100%; }
+.toggle { cursor:pointer; }
+.dispatch-list summary:has(.dispatch-route) { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:4px 8px; }
+.dispatch-list summary:has(.dispatch-route)::before { content:'▸'; }
+.dispatch-list details[open] > summary:has(.dispatch-route)::before { content:'▾'; }
+.dispatch-list summary:has(.dispatch-route) > small { grid-column:2; }
+#notice:not(:empty) { position:fixed; bottom:12px; right:12px; z-index:3; max-width:min(26rem,90vw); pointer-events:none; animation:notice-hide .25s 6s forwards; }
+@keyframes notice-hide { to { opacity:0; visibility:hidden; } }
