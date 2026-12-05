@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Резерв материалов</title><link rel="icon" type="image/x-icon" href="./favicon.ico?v=2"><link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png?v=2"><link rel="stylesheet" href="./styles.css?v=warehouse-nav-2"><script defer src="./i18n.js?v=warehouse-nav-2"></script><script defer src="./app.js?v=shift-import-1"></script>
+<title>Резерв материалов</title><link rel="icon" type="image/x-icon" href="./favicon.ico?v=2"><link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png?v=2"><link rel="stylesheet" href="./styles.css?v=cancel-review-1"><script defer src="./i18n.js?v=cancel-review-1"></script><script defer src="./app.js?v=cancel-review-1"></script>
 <header><svg width="94" height="48" viewBox="0 0 117 60" aria-hidden="true" focusable="false" style="flex:none"><defs><g id="side-jacket">
   <path fill="#ac70ff" d="M22 5h14l3 27-10 10-11-15z"/>
   <path fill="#ff4f12" d="M25.8 9h6.4l-1.8 4 1.7 14-3.1 5-3.1-5 1.7-14z"/>
@@ -50,4 +50,11 @@
       <div id="localStock" class="dispatch-list"></div>
     </div>
   </div>
-</section></div></main><dialog id="preview" aria-labelledby="previewTitle"><h2 id="previewTitle"></h2><dl><dt>Освободятся материалы</dt><dd id="released"></dd><dt>Получат полный резерв</dt><dd id="allocated"></dd><dt>Свободные остатки после отмены</dt><dd id="remaining"></dd></dl><form method="dialog"><button autofocus>Оставить как есть</button><button type="button" id="confirmCancel">Подтвердить отмену</button></form></dialog></html>
+</section></div></main><dialog id="preview" aria-labelledby="previewTitle">
+  <h2 id="previewTitle"></h2>
+  <div class="preview-body">
+    <p id="previewSummary"></p>
+    <div id="previewDetails"></div>
+  </div>
+  <form method="dialog"><button id="dismissPreview" autofocus></button><button type="button" id="confirmCancel">Подтвердить отмену</button></form>
+</dialog></html>

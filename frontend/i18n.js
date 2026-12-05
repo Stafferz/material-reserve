@@ -1,6 +1,17 @@
 'use strict';
 
 const english = {
+  "Заявки, получающие резерв": "Requests receiving a reservation",
+  "Затронутые материалы": "Affected materials",
+  "Из резерва": "Released",
+  "Свободно до": "Available before",
+  "Свободно после": "Available after",
+  "Заявка выйдет из очереди. Резервы и остатки сохранятся.": "This request will leave the queue. Reservations and stock levels will stay the same.",
+  "Получат полный резерв: ": "Requests that will receive a full reservation: ",
+  "Материалы вернутся в свободный остаток. Другие заявки пока не получат полный комплект.": "The materials will become available again. No other request can be fully reserved yet.",
+  "Новых полных резервов: ": "New full reservations: ",
+  "Заявка снята с очереди. Резервы и остатки сохранились.": "The request was removed from the queue. Reservations and stock levels stayed the same.",
+  "К заявкам": "Back to requests",
   "Склад заявки": "Request warehouse",
   "Например, Центр": "e.g. Центр",
   "Склад или код материала": "Warehouse or material code",

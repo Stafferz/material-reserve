@@ -78,6 +78,65 @@ function stockTable(headers, rows) {
   return table;
 }
 
+function showCancellation(request, forecast) {
+  const waiting = request.status === 'waiting';
+  const recipients = new Set(forecast.allocated);
+  const allocated = state.requests.filter(row => recipients.has(row.id));
+  const before = state.free_stock;
+  const stockRows = Object.entries(forecast.free_stock)
+    .filter(([code, after]) => before[code] !== after || Object.hasOwn(forecast.released, code))
+    .map(([code, after]) => [code, forecast.released[code] ?? 0, before[code] ?? 0, after]);
+  const dialog = byId('preview');
+  const confirm = byId('confirmCancel');
+  const details = byId('previewDetails');
+  details.replaceChildren();
+  function addTable(label, headers, rows) {
+    if (!rows.length) return;
+    const group = element('details');
+    group.open = rows.length <= 5;
+    group.append(element('summary', t(label) + ' · ' + rows.length), stockTable(headers, rows));
+    details.append(group);
+  }
+  addTable('Заявки, получающие резерв', ['Заявка', 'Приоритет', 'Склад заявки'],
+    allocated.map(row => [row.id, row.priority, row.warehouse || '—']));
+  addTable('Затронутые материалы', ['Материал', 'Из резерва', 'Свободно до', 'Свободно после'], stockRows);
+  const count = allocated.length;
+  const title = byId('previewTitle');
+  const summary = byId('previewSummary');
+  const dismiss = byId('dismissPreview');
+  title.textContent = (waiting ? t('Отменить ожидающую заявку ') : t('Отменить резерв ')) + request.id + '?';
+  summary.textContent = waiting ? t('Заявка выйдет из очереди. Резервы и остатки сохранятся.')
+    : count ? t('Получат полный резерв: ') + count + '.' : t('Материалы вернутся в свободный остаток. Другие заявки пока не получат полный комплект.');
+  dismiss.textContent = t('Оставить как есть');
+  confirm.hidden = false;
+  confirm.disabled = false;
+  dismiss.disabled = false;
+  dialog.showModal();
+  dialog.querySelector('.preview-body').scrollTop = 0;
+  confirm.onclick = () => {
+    confirm.disabled = true;
+    dismiss.disabled = true;
+    run('cancelError', async () => {
+      try {
+        state = await json(actionUrl('cancel', request.id, forecast.revision), {method:'POST'});
+        notice = () => t('Заявка ') + request.id + t(' отменена.') +
+          (count ? ' ' + t('Новых полных резервов: ') + count + '.' : '');
+        title.textContent = t('Заявка ') + request.id + t(' отменена.');
+        summary.textContent = waiting ? t('Заявка снята с очереди. Резервы и остатки сохранились.')
+          : t('Новых полных резервов: ') + count + '.';
+        confirm.hidden = true;
+        dismiss.textContent = t('К заявкам');
+      } catch (error) {
+        dialog.close();
+        throw error;
+      } finally {
+        dismiss.disabled = false;
+        if (dialog.open) dismiss.focus();
+      }
+    });
+  };
+}
+
 function renderLogistics() {
   byId('logistics').hidden = !state?.warehouses;
   const message = byId('warehouseMessage');
@@ -279,21 +338,7 @@ function render() {
         event.stopPropagation();
         run('cancelError', async () => {
           const forecast = await json(actionUrl('cancel-preview', request.id));
-          const quantities = values => Object.entries(values).map(([k,v]) => k + ' — ' + v).join(', ');
-          byId('previewTitle').textContent = (waiting ? t('Отменить ожидающую заявку ') : t('Отменить резерв ')) + request.id + '?';
-          byId('released').textContent = quantities(forecast.released) || t('Резерв по заявке отсутствует');
-          byId('remaining').textContent = quantities(forecast.free_stock);
-          byId('allocated').textContent = forecast.allocated.join(', ') || t('Ни одна из ожидающих заявок');
-          byId('preview').showModal();
-          byId('confirmCancel').onclick = () => {
-            byId('preview').close();
-            run('cancelError', async () => {
-              state = await json(actionUrl('cancel', request.id, forecast.revision), {method:'POST'});
-
-              notice = () => t('Заявка ') + request.id + t(' отменена.') +
-                (forecast.allocated.length ? t(' Материалы получили: ') + forecast.allocated.join(', ') : '');
-            });
-          };
+          showCancellation(request, forecast);
         }, request.id + ' — ', 'cancel-' + request.id);
       };
     }
