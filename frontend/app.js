@@ -310,18 +310,6 @@ function render() {
     const action = cell(row, '');
     const reserved = request.status === 'reserved';
     const waiting = request.status === 'waiting';
-    if (!reserved && !waiting) {
-      const reopen = document.createElement('button');
-      reopen.textContent = t('Вернуть в работу');
-      reopen.disabled = busy;
-      reopen.addEventListener('click', event => event.stopPropagation());
-      reopen.id = 'action-' + request.id;
-      reopen.onclick = () => run('cancelError', async () => {
-        const forecast = await json(actionUrl('reopen-preview', request.id));
-        showChangePreview(request, forecast, 'reopen');
-      });
-      action.append(reopen);
-    }
     const open = expanded.has(request.id);
     const toggle = document.createElement('button');
     toggle.disabled = busy;
@@ -339,6 +327,18 @@ function render() {
       document.getElementById('materials-' + request.id)?.focus();
     };
     toggle.id = 'materials-' + request.id;
+    if (!reserved && !waiting) {
+      const reopen = document.createElement('button');
+      reopen.textContent = t('Вернуть в работу');
+      reopen.disabled = busy;
+      reopen.addEventListener('click', event => event.stopPropagation());
+      reopen.id = 'action-' + request.id;
+      reopen.onclick = () => run('cancelError', async () => {
+        const forecast = await json(actionUrl('reopen-preview', request.id));
+        showChangePreview(request, forecast, 'reopen');
+      });
+      action.append(' ', reopen);
+    }
     if (reserved || waiting) {
       const cancel = document.createElement('button');
       cancel.id = 'action-' + request.id;
