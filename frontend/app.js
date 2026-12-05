@@ -51,11 +51,129 @@ function actionUrl(action, id, version = revision) {
 }
 
 function resetFilters() {
-  for (const id of ['statusFilter', 'materialFilter', 'requestSearch']) byId(id).value = '';
+  for (const id of ['statusFilter', 'materialFilter', 'requestSearch', 'requestWarehouse']) byId(id).value = '';
 }
 
 let notice = () => '';
 let activeError = null;
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function stockTable(headers, rows) {
+  const table = element('table');
+  const head = table.createTHead().insertRow();
+  for (const label of headers) {
+    const th = element('th', t(label));
+    th.scope = 'col';
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) cell(row, value);
+  }
+  return table;
+}
+
+function renderLogistics() {
+  byId('logistics').hidden = !state?.warehouses;
+  const message = byId('warehouseMessage');
+  message.hidden = Boolean(state?.warehouses);
+  message.textContent = state?.warehouses ? '' : t(state ? 'В файле не указаны склады.' : 'Загрузите файл, чтобы увидеть склады и перемещения.');
+  if (!state?.warehouses) return;
+  const transfers = byId('transfers');
+  transfers.replaceChildren();
+
+  const names = Object.keys(state.warehouses);
+  for (const id of ['sourceFilter', 'destinationFilter']) {
+    const picker = byId(id);
+    const previous = picker.value;
+    picker.replaceChildren(new Option(t('Все склады'), ''), ...names.map(name => new Option(name, name)));
+    picker.value = names.includes(previous) ? previous : '';
+  }
+  const source = byId('sourceFilter').value;
+  const destination = byId('destinationFilter').value;
+  const query = byId('routeSearch').value.trim().toLowerCase();
+  const routes = new Map();
+  for (const transfer of state.transfers) {
+    if (source && transfer.source !== source) continue;
+    if (destination && transfer.destination !== destination) continue;
+    if (![transfer.request, transfer.material].some(value => value.toLowerCase().includes(query))) continue;
+    const key = JSON.stringify([transfer.source, transfer.destination]);
+    if (!routes.has(key)) routes.set(key, []);
+    routes.get(key).push(transfer);
+  }
+  for (const lines of routes.values()) {
+    const {source, destination} = lines[0];
+    const card = element('article');
+    const heading = element('h4');
+    heading.className = 'dispatch-route';
+    for (const [label, name] of [['Забрать со склада', source], ['Доставить на склад', destination]]) {
+      const stop = element('span');
+      stop.append(element('small', t(label)), element('strong', name));
+      heading.append(stop);
+    }
+    const arrow = element('span', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    heading.firstChild.after(arrow);
+    const details = element('details');
+    const summary = element('summary');
+    summary.append(heading, element('small', t('Позиций') + ': ' + lines.length));
+    details.append(summary);
+    details.open = routes.size === 1;
+    const populate = () => {
+      if (details.open && !details.querySelector('table')) details.append(stockTable(
+        ['Заявка', 'Материал', 'К перевозке'], lines.map(line => [line.request, line.material, line.quantity])));
+    };
+    details.ontoggle = populate;
+    populate();
+    card.append(details);
+    transfers.append(card);
+  }
+  if (!routes.size) transfers.append(element('p', t(state.transfers.length ? 'Маршруты не найдены' : 'Перемещения не требуются')));
+  renderInventory();
+}
+
+function renderInventory() {
+  const stock = byId('localStock');
+  stock.replaceChildren();
+  const search = byId('inventorySearch').value.trim().toLowerCase();
+  for (const [name, inventory] of Object.entries(state.warehouses)) {
+    const card = element('article');
+    const nameMatches = name.toLowerCase().includes(search);
+    const rows = Object.entries(inventory).filter(([code]) => nameMatches || code.toLowerCase().includes(search));
+    if (!nameMatches && !rows.length) continue;
+    card.append(element('h4', name), rows.length
+      ? stockTable(['Материал', 'Свободно'], rows)
+      : element('p', t('На складе нет материалов')));
+    stock.append(card);
+  }
+  if (!stock.childElementCount) stock.append(element('p', t('Материалы не найдены')));
+}
+
+function renderStock(previousStock = null) {
+  const stock = byId('stock');
+  stock.replaceChildren();
+  const query = byId('stockSearch').value.trim().toLowerCase();
+  for (const [code, count] of Object.entries(state?.free_stock ?? {})) {
+    if (!code.toLowerCase().includes(query)) continue;
+    const row = stock.insertRow();
+    cell(row, code);
+    const quantity = cell(row, count);
+    if (count === 0) {
+      const zero = document.createElement('span');
+      zero.className = 'zero-stock';
+      zero.textContent = '0';
+      quantity.replaceChildren(zero);
+    }
+    if (previousStock && previousStock[code] !== count) quantity.classList.add('updated');
+  }
+  if (!stock.rows.length) cell(stock.insertRow(), t(state ? 'Материалы не найдены' : 'Ожидаем данные склада')).colSpan = 2;
+}
+
 function render() {
   byId('selectedFile').textContent = byId('file').files[0]?.name || t('Файл не выбран');
   byId('notice').textContent = notice();
@@ -71,16 +189,23 @@ function render() {
   byId('submit').disabled = busy || !byId('file').files.length;
   byId('download').disabled = byId('saveShift').disabled = busy || !state;
   const requests = byId('requests');
-  const stock = byId('stock');
   const changed = lastRenderedState && state !== lastRenderedState && state?.filename === lastRenderedState.filename;
   const previousStatuses = changed ? new Map(lastRenderedState.requests.map(r => [r.id, r.status])) : null;
   const previousStock = changed ? lastRenderedState.free_stock : null;
   lastRenderedState = state;
   requests.replaceChildren();
-  stock.replaceChildren();
+  const warehouses = location.hash === '#/warehouses';
+  byId('warehousePage').hidden = !warehouses;
+  byId('requestsPage').hidden = warehouses;
+  for (const link of [byId('requestsLink'), byId('warehouseLink')]) {
+    link.setAttribute('aria-current', link.hash === (warehouses ? '#/warehouses' : '#/requests') ? 'page' : 'false');
+  }
+  if (warehouses) { renderLogistics(); return; }
+  renderStock(previousStock);
+  byId('requestWarehouseLabel').hidden = !state?.warehouses;
   if (!state) {
     cell(requests.insertRow(), t('Здесь появятся заявки из загруженного файла')).colSpan = 4;
-    cell(stock.insertRow(), t('Ожидаем данные склада')).colSpan = 2;
+
   }
   const material = byId('materialFilter');
   const selected = material.value;
@@ -88,10 +213,11 @@ function render() {
   material.replaceChildren(new Option(t('Все материалы'), ''), ...[...codes].sort().map(code => new Option(code, code)));
   material.value = codes.has(selected) ? selected : '';
   const visible = (state?.requests ?? []).filter(r =>
+    (r.warehouse ?? '').toLowerCase().includes(byId('requestWarehouse').value.trim().toLowerCase()) &&
     r.id.toLowerCase().includes(byId('requestSearch').value.trim().toLowerCase()) &&
     (!byId('statusFilter').value || r.status === byId('statusFilter').value) &&
     (!material.value || Object.hasOwn(r.items, material.value)));
-  const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value);
+  const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value || byId('requestWarehouse').value);
   byId('resetFilters').hidden = !filtered;
   if (state && !visible.length) cell(requests.insertRow(), filtered ? t('По вашим условиям заявок нет') : t('В этом файле нет заявок')).colSpan = 4;
   if (state) byId('summary').textContent = t('Показано ') + visible.length + t(' из ') + state.requests.length;
@@ -99,22 +225,6 @@ function render() {
     button.disabled = busy || !state;
     button.setAttribute('aria-pressed', String(byId('statusFilter').value === button.dataset.status));
   }
-  byId('logistics').hidden = !state?.warehouses;
-  const local = byId('localStock');
-  const transfers = byId('transfers');
-  local.replaceChildren();
-  transfers.replaceChildren();
-  for (const [name, inventory] of Object.entries(state?.warehouses ?? {})) {
-    for (const [code, qty] of Object.entries(inventory)) {
-      const row = local.insertRow();
-      for (const value of [name, code, qty]) cell(row, value);
-    }
-  }
-  for (const t of state?.transfers ?? []) {
-    const row = transfers.insertRow();
-    for (const value of [t.request, t.source, t.destination, t.material, t.quantity]) cell(row, value);
-  }
-  if (state?.warehouses && !state.transfers.length) cell(transfers.insertRow(), t('Перемещения не требуются')).colSpan = 5;
   for (const request of visible) {
     const row = requests.insertRow();
     cell(row, request.warehouse ? request.id + ' · ' + request.warehouse : request.id);
@@ -217,18 +327,7 @@ function render() {
       detail.className = reserved ? 'reserve-detail' : 'detail';
     }
   }
-  for (const [code, count] of Object.entries(state?.free_stock ?? {})) {
-    const row = stock.insertRow();
-    cell(row, code);
-    const quantity = cell(row, count);
-    if (count === 0) {
-      const zero = document.createElement('span');
-      zero.className = 'zero-stock';
-      zero.textContent = '0';
-      quantity.replaceChildren(zero);
-    }
-    if (previousStock && previousStock[code] !== count) quantity.classList.add('updated');
-  }
+
 }
 async function response(url, options) {
   let result;
@@ -263,6 +362,13 @@ async function run(errorId, operation, prefix = '', action = '') {
   catch (error) { activeError = {id: errorId, prefix, message: error instanceof TypeError ? 'Не удалось завершить действие. Обновите страницу и попробуйте снова.' : error.message}; }
   finally { pendingAction = ''; busy = false; render(); }
 }
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+byId('stockSearch').oninput = () => renderStock();
+byId('routeSearch').oninput = renderLogistics;
+byId('sourceFilter').onchange = renderLogistics;
+byId('destinationFilter').onchange = renderLogistics;
+byId('inventorySearch').oninput = renderInventory;
+byId('requestWarehouse').oninput = render;
 byId('statusFilter').onchange = render;
 byId('requestSearch').oninput = render;
 byId('resetFilters').onclick = () => { resetFilters(); render(); byId('requestSearch').focus(); };
@@ -285,6 +391,7 @@ byId('upload').onsubmit = event => {
     body.append('file', file);
     state = await json('/api/import', {method:'POST', body});
     resetFilters();
+    for (const id of ['stockSearch', 'routeSearch', 'sourceFilter', 'destinationFilter', 'inventorySearch']) byId(id).value = '';
     expanded.clear();
   }, '', 'import');
 };

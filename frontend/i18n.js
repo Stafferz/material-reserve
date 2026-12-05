@@ -1,6 +1,28 @@
 'use strict';
 
 const english = {
+  "Склад заявки": "Request warehouse",
+  "Например, Центр": "e.g. Центр",
+  "Склад или код материала": "Warehouse or material code",
+  "В файле не указаны склады.": "This file does not specify any warehouses.",
+  "Загрузите файл, чтобы увидеть склады и перемещения.": "Upload a file to see warehouses and transfers.",
+  "Позиций": "Line items",
+  "Заявки": "Requests",
+  "Код материала": "Material code",
+  "Например, ONT": "e.g. ONT",
+  "Все склады": "All warehouses",
+  "Материал или номер заявки": "Material or request ID",
+  "Материалы не найдены": "No matching materials",
+  "Маршруты не найдены": "No matching routes",
+
+  "Что перевезти до выезда": "Transfers before dispatch",
+  "Материалы уже в резерве. На каждом маршруте указано, что забрать и для какой заявки.": "These materials are reserved. Each route lists what to collect and which request it belongs to.",
+  "Что осталось на складах": "Stock left at each warehouse",
+  "Свободные остатки после всех резервов. Эти материалы доступны для новых заявок.": "These quantities are available for new requests after all reservations.",
+  "Забрать со склада": "Collect from",
+  "Доставить на склад": "Deliver to",
+  "К перевозке": "To transfer",
+  "На складе нет материалов": "No materials at this warehouse",
   "Цветовая палитра": "Colour palette",
   "Фиолетовый": "Violet",
   "Океан": "Ocean",
