@@ -148,17 +148,37 @@ async def import_file(file: UploadFile | None = File(None), revision: str | None
     return await state()
 
 
-@app.get("/api/requests/{key:path}/cancel-preview")
-@app.get("/api/cancel-preview")
-async def preview_cancel(key: str, revision: str | None = None):
+def forecast_change(key, revision, operation):
     check_revision(revision)
     if not session or key not in session.requests:
         raise HTTPException(404, "Заявка не найдена. Обновите страницу.")
     forecast = deepcopy(session)
     try:
-        forecast.cancel(key)
+        operation(forecast, key)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+    return forecast
+
+
+@app.get("/api/requests/{key:path}/reopen-preview")
+@app.get("/api/reopen-preview")
+async def preview_reopen(key: str, revision: str | None = None):
+    forecast = forecast_change(key, revision, Session.reopen)
+    return {
+        "revision": session.revision,
+        "status": forecast.status[key],
+        "displaced": [k for k in forecast.requests if session.status[k] == "reserved"
+                      and forecast.status[k] == "waiting"],
+        "allocated": [k for k in forecast.requests if session.status[k] == "waiting"
+                      and forecast.status[k] == "reserved"],
+        "free_stock": forecast.free,
+    }
+
+
+@app.get("/api/requests/{key:path}/cancel-preview")
+@app.get("/api/cancel-preview")
+async def preview_cancel(key: str, revision: str | None = None):
+    forecast = forecast_change(key, revision, Session.cancel)
     return {
         "revision": session.revision,
         "released": session.requests[key].items if session.status[key] == "reserved" else {},

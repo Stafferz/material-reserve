@@ -78,14 +78,9 @@ function stockTable(headers, rows) {
   return table;
 }
 
-function showCancellation(request, forecast) {
+function showChangePreview(request, forecast, action) {
+  const reopening = action === 'reopen';
   const waiting = request.status === 'waiting';
-  const recipients = new Set(forecast.allocated);
-  const allocated = state.requests.filter(row => recipients.has(row.id));
-  const before = state.free_stock;
-  const stockRows = Object.entries(forecast.free_stock)
-    .filter(([code, after]) => before[code] !== after || Object.hasOwn(forecast.released, code))
-    .map(([code, after]) => [code, forecast.released[code] ?? 0, before[code] ?? 0, after]);
   const dialog = byId('preview');
   const confirm = byId('confirmCancel');
   const details = byId('previewDetails');
@@ -97,42 +92,50 @@ function showCancellation(request, forecast) {
     group.append(element('summary', t(label) + ' · ' + rows.length), stockTable(headers, rows));
     details.append(group);
   }
-  addTable('Заявки, получающие резерв', ['Заявка', 'Приоритет', 'Склад заявки'],
-    allocated.map(row => [row.id, row.priority, row.warehouse || '—']));
-  addTable('Затронутые материалы', ['Материал', 'Из резерва', 'Свободно до', 'Свободно после'], stockRows);
-  const count = allocated.length;
+  function addRequests(label, ids) {
+    const affected = new Set(ids);
+    addTable(label, ['Заявка', 'Приоритет', 'Склад заявки'], state.requests
+      .filter(row => affected.has(row.id)).map(row => [row.id, row.priority, row.warehouse || '—']));
+  }
+  const count = forecast.allocated.length;
+  const before = state.free_stock;
+  const stockRows = Object.entries(forecast.free_stock);
   const title = byId('previewTitle');
   const summary = byId('previewSummary');
-  const dismiss = byId('dismissPreview');
-  title.textContent = (waiting ? t('Отменить ожидающую заявку ') : t('Отменить резерв ')) + request.id + '?';
-  summary.textContent = waiting ? t('Заявка выйдет из очереди. Резервы и остатки сохранятся.')
-    : count ? t('Получат полный резерв: ') + count + '.' : t('Материалы вернутся в свободный остаток. Другие заявки пока не получат полный комплект.');
-  dismiss.textContent = t('Оставить как есть');
-  confirm.hidden = false;
-  confirm.disabled = false;
-  dismiss.disabled = false;
+  if (reopening) {
+    title.textContent = t('Вернуть заявку в работу?') + ' ' + request.id;
+    summary.textContent = (forecast.status === 'reserved' ? t('Заявка получит полный резерв.') : t('Заявка вернётся в очередь ожидания.')) +
+      (forecast.displaced.length ? ' ' + t('Перейдут в ожидание: ') + forecast.displaced.length + '.' : '') +
+      (count ? ' ' + t('Получат полный резерв: ') + count + '.' : '') +
+      (!count && !forecast.displaced.length ? ' ' + t('Статусы остальных заявок сохранятся.') : '');
+    addRequests('Перейдут в ожидание', forecast.displaced);
+  } else {
+    title.textContent = (waiting ? t('Отменить ожидающую заявку ') : t('Отменить резерв ')) + request.id + '?';
+    summary.textContent = waiting ? t('Заявка выйдет из очереди. Резервы и остатки сохранятся.')
+      : count ? t('Получат полный резерв: ') + count + '.' : t('Материалы вернутся в свободный остаток. Другие заявки пока не получат полный комплект.');
+  }
+  addRequests('Заявки, получающие резерв', forecast.allocated);
+  if (reopening) {
+    addTable('Затронутые материалы', ['Материал', 'Свободно до', 'Свободно после'],
+      stockRows.filter(([code, after]) => before[code] !== after).map(([code, after]) => [code, before[code] ?? 0, after]));
+  } else {
+    addTable('Затронутые материалы', ['Материал', 'Из резерва', 'Свободно до', 'Свободно после'],
+      stockRows.filter(([code, after]) => before[code] !== after || Object.hasOwn(forecast.released, code))
+        .map(([code, after]) => [code, forecast.released[code] ?? 0, before[code] ?? 0, after]));
+  }
+  byId('dismissPreview').textContent = t('Оставить как есть');
+  confirm.textContent = t(reopening ? 'Подтвердить возврат' : 'Подтвердить отмену');
   dialog.showModal();
   dialog.querySelector('.preview-body').scrollTop = 0;
   confirm.onclick = () => {
-    confirm.disabled = true;
-    dismiss.disabled = true;
+    dialog.close();
     run('cancelError', async () => {
-      try {
-        state = await json(actionUrl('cancel', request.id, forecast.revision), {method:'POST'});
-        notice = () => t('Заявка ') + request.id + t(' отменена.') +
+      state = await json(actionUrl(action, request.id, forecast.revision), {method:'POST'});
+      notice = reopening
+        ? () => t('Заявка ') + request.id + t(' снова в работе. ') +
+          t(forecast.status === 'reserved' ? 'Полный комплект зарезервирован.' : 'Ожидает свободных материалов.')
+        : () => t('Заявка ') + request.id + t(' отменена.') +
           (count ? ' ' + t('Новых полных резервов: ') + count + '.' : '');
-        title.textContent = t('Заявка ') + request.id + t(' отменена.');
-        summary.textContent = waiting ? t('Заявка снята с очереди. Резервы и остатки сохранились.')
-          : t('Новых полных резервов: ') + count + '.';
-        confirm.hidden = true;
-        dismiss.textContent = t('К заявкам');
-      } catch (error) {
-        dialog.close();
-        throw error;
-      } finally {
-        dismiss.disabled = false;
-        if (dialog.open) dismiss.focus();
-      }
     });
   };
 }
@@ -302,13 +305,8 @@ function render() {
       reopen.disabled = busy;
       reopen.addEventListener('click', event => event.stopPropagation());
       reopen.onclick = () => run('cancelError', async () => {
-        const previous = new Set(state.requests.filter(r => r.status === 'reserved').map(r => r.id));
-        state = await json(actionUrl('reopen', request.id), {method:'POST'});
-        const displaced = state.requests.filter(r => previous.has(r.id) && r.status === 'waiting');
-        const updated = state.requests.find(row => row.id === request.id);
-        notice = () => t('Заявка ') + request.id + t(' снова в работе. ') +
-          (updated.status === 'reserved' ? t('Полный комплект зарезервирован.') : t('Ожидает свободных материалов.')) +
-          (displaced.length ? t(' Теперь ожидают материалы: ') + displaced.map(r => r.id).join(', ') + '.' : '');
+        const forecast = await json(actionUrl('reopen-preview', request.id));
+        showChangePreview(request, forecast, 'reopen');
       });
       action.append(reopen);
     }
@@ -338,7 +336,7 @@ function render() {
         event.stopPropagation();
         run('cancelError', async () => {
           const forecast = await json(actionUrl('cancel-preview', request.id));
-          showCancellation(request, forecast);
+          showChangePreview(request, forecast, 'cancel');
         }, request.id + ' — ', 'cancel-' + request.id);
       };
     }

@@ -1,6 +1,13 @@
 'use strict';
 
 const english = {
+  "Вернуть заявку в работу?": "Reopen this request?",
+  "Подтвердить возврат": "Confirm reopening",
+  "Заявка получит полный резерв.": "This request will receive a full reservation.",
+  "Заявка вернётся в очередь ожидания.": "This request will return to the waiting queue.",
+  "Перейдут в ожидание: ": "Requests that will return to the queue: ",
+  "Перейдут в ожидание": "Requests returning to the queue",
+  "Статусы остальных заявок сохранятся.": "All other requests will keep their status.",
   "Заявки, получающие резерв": "Requests receiving a reservation",
   "Затронутые материалы": "Affected materials",
   "Из резерва": "Released",
