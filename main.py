@@ -68,6 +68,11 @@ def explain_issue(issue, data):
     return f"{location}. {hint}"
 
 
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
 @app.get("/api/state")
 async def state():
     if not session:
