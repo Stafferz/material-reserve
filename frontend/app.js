@@ -389,7 +389,7 @@ byId('upload').onsubmit = event => {
   run('uploadError', async () => {
     const body = new FormData();
     body.append('file', file);
-    state = await json('/api/import', {method:'POST', body});
+    state = await json('/api/import?' + new URLSearchParams({revision}), {method:'POST', body});
     resetFilters();
     for (const id of ['stockSearch', 'routeSearch', 'sourceFilter', 'destinationFilter', 'inventorySearch']) byId(id).value = '';
     expanded.clear();

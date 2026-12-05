@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -22,7 +23,7 @@ async def dispatch_cycle():
         assert {k for k,r in rows.items() if r["status"] == "reserved"} == {"R101","R103","R104"}
         assert rows["R101"]["items"] == {"CORD": 2, "ONT": 3}
         exported = (await api.get("/api/export")).json()
-        assert exported["requests"] == export_rows(state)
+        assert exported == json.loads(demo.with_name("expected_before_cancel.json").read_text("utf-8-sig"))
         final = (await api.post("/api/requests/R101/cancel")).json()
         assert final["free_stock"] == {"CORD": 0, "ONT": 1, "ADAPTER": 0}
         assert {r["id"]: r["status"] for r in final["requests"]} == {
@@ -31,10 +32,5 @@ async def dispatch_cycle():
             assert (await api.post("/api/import", files={"file": ("bad.json", bad)})).is_error
         assert (await api.post("/api/requests/R101/cancel")).status_code == 409
         assert (await api.get("/api/state")).json() == final
-        assert (await api.get("/api/export")).json() == {
-            "requests": export_rows(final), "free_stock": final["free_stock"]}
-
-
-def export_rows(state):
-    return [{k: v for k, v in row.items() if k != "items"} for row in state["requests"]]
-
+        exported = (await api.get("/api/export")).json()
+        assert exported == json.loads(demo.with_name("expected_after_cancel_R101.json").read_text("utf-8-sig"))

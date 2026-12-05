@@ -201,6 +201,20 @@ def test_invalid_saved_types(api):
     assert api.get("/api/state").json() == original
 
 
+def test_stale_import_preserves_other_dispatchers_shift(api):
+    initial = api.get("/api/state")
+    empty_revision = json.loads(initial.headers["ETag"])
+    data = {"stock": {"A": 1}, "requests": [request("R1", A=1)]}
+    files = {"file": ("new.json", json.dumps(data))}
+    loaded = api.post("/api/import", params={"revision": empty_revision}, files=files)
+    loaded.raise_for_status()
+    before_cancel = json.loads(loaded.headers["ETag"])
+    cancelled = api.post("/api/cancel", params={"key": "R1"}).json()
+    for stale in (empty_revision, before_cancel):
+        assert api.post("/api/import", params={"revision": stale}, files=files).status_code == 409
+        assert api.get("/api/state").json() == cancelled
+
+
 @pytest.mark.parametrize("multiple", [False, True])
 def test_stock_conservation_through_random_actions(multiple):
     from random import Random

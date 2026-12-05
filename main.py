@@ -4,7 +4,7 @@ from uuid import uuid4
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -12,6 +12,7 @@ from allocation import Dataset, Session
 
 app = FastAPI(title="Резерв материалов")
 session: Session | None = None
+EMPTY_REVISION = "empty"
 
 
 class ImportProblem(ValueError):
@@ -70,18 +71,19 @@ def explain_issue(issue, data):
 @app.get("/api/state")
 async def state():
     if not session:
-        return None
+        return JSONResponse(None, headers={"ETag": f'"{EMPTY_REVISION}"'})
     return JSONResponse({"filename": session.filename, **session.result(include_items=True)},
                         headers={"ETag": f'"{session.revision}"'})
 
 
 def check_revision(revision):
-    if revision is not None and (not session or revision != session.revision):
+    current = session.revision if session else EMPTY_REVISION
+    if revision is not None and revision != current:
         raise HTTPException(409, "Данные смены изменились. Обновите страницу и повторите действие.")
 
 
 @app.post("/api/import")
-async def import_file(file: UploadFile | None = File(None)):
+async def import_file(file: UploadFile | None = File(None), revision: str | None = None):
     global session
     if file is None:
         raise HTTPException(422, "Сначала выберите JSON-файл с исходными заявками и остатками.")
@@ -140,6 +142,7 @@ async def import_file(file: UploadFile | None = File(None)):
         raise HTTPException(400, message) from error
     except ValueError as error:
         raise HTTPException(400, "Проверьте длину чисел в файле и загрузите его снова.") from error
+    check_revision(revision)
     session = restored
     session.revision = uuid4().hex
     return await state()
@@ -198,14 +201,14 @@ async def export(resumable: bool = False, revision: str | None = None):
     check_revision(revision)
     if not session:
         raise HTTPException(409, "Сначала загрузите набор")
-    result = session.result()
-    name = "result.json"
     if resumable:
+        result = session.result()
         result["restore"] = {"version": 3, "dataset": session.dataset.model_dump(exclude_none=True),
                              "actions": session.actions}
-        name = "shift.json"
-    return JSONResponse(result, headers={
-        "Content-Disposition": f'attachment; filename="{name}"'
+        return JSONResponse(result, headers={"Content-Disposition": 'attachment; filename="shift.json"'})
+    content = json.dumps(session.report(), ensure_ascii=False, indent=2) + "\n"
+    return Response(content, media_type="application/json", headers={
+        "Content-Disposition": 'attachment; filename="result.json"'
     })
 
 

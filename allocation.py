@@ -40,13 +40,17 @@ class Dataset(BaseModel):
         return self
 
 
-def order(request):
-    parts = re.split(r"([0-9]+)", request.id)
+def request_number_key(identifier):
+    parts = re.split(r"([0-9]+)", identifier)
     # Compare numeric segments by magnitude without converting IDs to integers.
     for i in range(1, len(parts), 2):
         digits = parts[i].lstrip("0") or "0"
         parts[i] = (len(digits), digits)
-    return request.priority, tuple(parts), request.id
+    return tuple(parts), identifier
+
+
+def order(request):
+    return request.priority, request_number_key(request.id)
 
 
 class Session:
@@ -140,3 +144,20 @@ class Session:
                 if name != self.requests[key].warehouse
             ]
         return result
+
+    def report(self):
+        state = self.result()
+        rows = sorted(state["requests"], key=lambda row: request_number_key(row["id"]))
+        report = {
+            "requests": [
+                {"id": row["id"], "status": row["status"], "shortages": row["deficit"]}
+                for row in rows
+            ],
+            "free_stock": state["free_stock"],
+        }
+        if self.by_warehouse:
+            for entry, row in zip(report["requests"], rows):
+                entry["warehouse"] = row["warehouse"]
+            report["warehouses"] = state["warehouses"]
+            report["transfers"] = state["transfers"]
+        return report
