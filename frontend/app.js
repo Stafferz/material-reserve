@@ -123,7 +123,7 @@ function showChangePreview(request, forecast, action) {
   } else {
     addTable('Затронутые материалы', ['Материал', 'Из резерва', 'Свободно до', 'Свободно после'],
       stockRows.filter(([code, after]) => before[code] !== after || Object.hasOwn(forecast.released, code))
-        .map(([code, after]) => [code, forecast.released[code] ?? 0, before[code] ?? 0, after]));
+        .map(([code, after]) => [code, Object.hasOwn(forecast.released,code) ? forecast.released[code] : 0, before[code] ?? 0, after]));
   }
   byId('dismissPreview').textContent = t('Оставить как есть');
   confirm.textContent = t(reopening ? 'Подтвердить возврат' : 'Подтвердить отмену');

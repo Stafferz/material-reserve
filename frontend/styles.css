@@ -125,7 +125,7 @@ header { background:var(--header,#241935); border-bottom-color:var(--stripe,#aa8
 #notice:not(:empty) { position:fixed; bottom:12px; right:12px; z-index:3; max-width:min(26rem,90vw); pointer-events:none; animation:notice-hide .25s 6s forwards; }
 @keyframes notice-hide { to { opacity:0; visibility:hidden; } }
 .workspace-nav { flex-wrap:wrap; }
-.edit-shift { margin:10px 0 2px; background:var(--primary,var(--accent)); color:var(--on-primary,white); }
+.edit-shift { margin:10px 0 2px; background:var(--primary,#6830bb); color:var(--on-primary,white); }
 .import.dragging { outline:3px dashed var(--accent); }
 #importError, #editError { overflow-wrap:anywhere; }
 #analyticsPage { margin-top:10px; }

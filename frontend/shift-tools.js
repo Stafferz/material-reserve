@@ -25,7 +25,12 @@ function materialName(code) {
   return unit === 'm' || unit === 'pcs' ? code + ' · ' + t(unit === 'm' ? 'м' : 'шт.') : code;
 }
 
+let analyticsState;
+let analyticsLanguage;
 function renderAnalytics() {
+  if (analyticsState === state && analyticsLanguage === language) return;
+  analyticsState = state;
+  analyticsLanguage = language;
   const panel = byId('analyticsPage');
   panel.replaceChildren(element('h2', t('Аналитика смены')));
   if (!state) { panel.append(element('p',t('Пока нет заявок для анализа.'))); return; }
@@ -186,6 +191,7 @@ function openEditor(operation) {
   const known = new Set([...Object.keys(state?.free_stock ?? {}),...(state?.requests ?? []).flatMap(r=>Object.keys(r.items))]);
   for (const code of known) codes.append(new Option(code));
   form.append(list,codes);
+  const add = element('button',t('Добавить позицию')); add.type = 'button';
   function addLine() {
     const line = element('div'); line.className = 'editor-line';
     const code = field(line,'Материал',element('input'));
@@ -201,11 +207,10 @@ function openEditor(operation) {
       unit.value = unit.disabled ? knownUnit : known.has(code.value.trim()) ? '' : 'pcs';
     };
     const remove = element('button','×'); remove.type = 'button'; remove.setAttribute('aria-label',t('Удалить позицию'));
-    remove.onclick = () => { line.remove(); if (!list.children.length) addLine(); };
-    line.append(remove); list.append(line);
+    remove.onclick = () => { line.remove(); add.disabled = false; if (!list.children.length) addLine(); };
+    line.append(remove); list.append(line); add.disabled = list.children.length >= 20;
   }
   addLine();
-  const add = element('button',t('Добавить позицию')); add.type = 'button';
   add.onclick = () => { if (list.children.length < 20) addLine(); };
   const error = element('p'); error.id = 'editError'; error.setAttribute('role','alert');
   const close = element('button',t('Закрыть')); close.type='button'; close.onclick=()=>dialog.close();
