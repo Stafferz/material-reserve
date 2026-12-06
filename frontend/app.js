@@ -151,6 +151,13 @@ function renderLogistics() {
   const message = byId('warehouseMessage');
   message.hidden = Boolean(state?.warehouses);
   message.textContent = state?.warehouses ? '' : t(state ? 'В файле не указаны склады.' : 'Загрузите файл, чтобы увидеть склады и перемещения.');
+  const shared = byId('sharedInventory');
+  shared.hidden = !state || Boolean(state.warehouses);
+  byId('receiveStock').textContent = t(state?.warehouses ? 'Добавить материалы' : 'Пополнить общий запас');
+  if (!shared.hidden) {
+    shared.append(byId('stockPanel'));
+    renderStock();
+  }
   if (!state?.warehouses) return;
   const transfers = byId('transfers');
   transfers.replaceChildren();
@@ -194,7 +201,7 @@ function renderLogistics() {
     details.open = routes.size === 1;
     const populate = () => {
       if (details.open && !details.querySelector('table')) details.append(stockTable(
-        ['Заявка', 'Материал', 'К перевозке'], lines.map(line => [line.request, line.material, line.quantity])));
+        ['Заявка', 'Материал', 'К перевозке'], lines.map(line => [line.request, materialName(line.material), line.quantity])));
     };
     details.ontoggle = populate;
     populate();
@@ -215,7 +222,7 @@ function renderInventory() {
     const rows = Object.entries(inventory).filter(([code]) => nameMatches || code.toLowerCase().includes(search));
     if (!nameMatches && !rows.length) continue;
     card.append(element('h4', name), rows.length
-      ? stockTable(['Материал', 'Свободно'], rows)
+      ? stockTable(['Материал', 'Свободно'], rows.map(([code, qty]) => [materialName(code), qty]))
       : element('p', t('На складе нет материалов')));
     stock.append(card);
   }
@@ -229,7 +236,7 @@ function renderStock(previousStock = null) {
   for (const [code, count] of Object.entries(state?.free_stock ?? {})) {
     if (!code.toLowerCase().includes(query)) continue;
     const row = stock.insertRow();
-    cell(row, code);
+    cell(row, materialName(code));
     const quantity = cell(row, count);
     if (count === 0) {
       const zero = document.createElement('span');
@@ -243,7 +250,6 @@ function renderStock(previousStock = null) {
 }
 
 function render() {
-  byId('selectedFile').textContent = byId('file').files[0]?.name || t('Файл не выбран');
   const message = notice();
   const banner = byId('notice');
   if (banner.textContent !== message) {
@@ -252,14 +258,12 @@ function render() {
   }
   if (activeError) byId(activeError.id).textContent = activeError.prefix + errorText(activeError.message);
   byId('current').textContent = state ? t('Текущий файл — ') + state.filename : t('Выберите JSON-файл с заявками и остатками.');
-  progressButton(byId('submit'), pendingAction === 'import', t('Загрузить'), t('Загружаем…'));
   const counts = {reserved:0, waiting:0, cancelled:0};
   for (const request of state?.requests ?? []) counts[request.status]++;
   byId('totalCount').textContent = state?.requests.length ?? '—';
   for (const [status, count] of Object.entries(counts)) byId(status + 'Count').textContent = state ? count : '—';
   byId('summary').textContent = '';
   byId('file').disabled = busy;
-  byId('submit').disabled = busy || !byId('file').files.length;
   byId('download').disabled = byId('saveShift').disabled = busy || !state;
   const requests = byId('requests');
   const changed = lastRenderedState && state !== lastRenderedState && state?.filename === lastRenderedState.filename;
@@ -269,11 +273,16 @@ function render() {
   requests.replaceChildren();
   const warehouses = location.hash === '#/warehouses';
   byId('warehousePage').hidden = !warehouses;
-  byId('requestsPage').hidden = warehouses;
-  for (const link of [byId('requestsLink'), byId('warehouseLink')]) {
-    link.setAttribute('aria-current', link.hash === (warehouses ? '#/warehouses' : '#/requests') ? 'page' : 'false');
+  const analytics = location.hash === '#/analytics';
+  byId('analyticsPage').hidden = !analytics;
+  byId('requestsPage').hidden = warehouses || analytics;
+  byId('createRequest').disabled = byId('receiveStock').disabled = busy;
+  for (const link of [byId('requestsLink'), byId('warehouseLink'), byId('analyticsLink')]) {
+    link.setAttribute('aria-current', link.hash === (analytics ? '#/analytics' : warehouses ? '#/warehouses' : '#/requests') ? 'page' : 'false');
   }
+  if (analytics) { renderAnalytics(); return; }
   if (warehouses) { renderLogistics(); return; }
+  byId('stockHome').append(byId('stockPanel'));
   renderStock(previousStock);
   byId('requestWarehouseLabel').hidden = !state?.warehouses;
   if (!state) {
@@ -290,6 +299,7 @@ function render() {
     r.id.toLowerCase().includes(byId('requestSearch').value.trim().toLowerCase()) &&
     (!byId('statusFilter').value || r.status === byId('statusFilter').value) &&
     (!material.value || Object.hasOwn(r.items, material.value)));
+  sortVisible(visible);
   const filtered = Boolean(byId('statusFilter').value || material.value || byId('requestSearch').value.trim() || byId('requestWarehouse').value.trim());
   byId('resetFilters').hidden = !filtered;
   if (state && !visible.length) cell(requests.insertRow(), filtered ? t('По вашим условиям заявок нет') : t('В этом файле нет заявок')).colSpan = 4;
@@ -370,7 +380,7 @@ function render() {
       const body = table.createTBody();
       for (const [code, needed] of Object.entries(request.items)) {
         const line = body.insertRow();
-        cell(line, code);
+        cell(line, materialName(code));
         cell(line, needed);
         if (waiting) {
           cell(line, Object.hasOwn(state.free_stock, code) ? state.free_stock[code] : 0);
@@ -418,7 +428,7 @@ async function run(errorId, operation, prefix = '', action = '') {
   catch (error) { activeError = {id: errorId, prefix, message: error instanceof TypeError ? 'Не удалось завершить действие. Обновите страницу и попробуйте снова.' : error.message}; }
   finally {
     pendingAction = ''; busy = false; render();
-    if (activeError?.id === 'cancelError') byId('cancelError').scrollIntoView({block:'center'});
+    if (['cancelError','uploadError'].includes(activeError?.id)) byId(activeError.id).scrollIntoView({block:'center'});
   }
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
@@ -440,10 +450,29 @@ for (const button of document.querySelectorAll('.metrics button')) {
   };
 }
 byId('materialFilter').onchange = render;
-byId('file').onchange = render;
-byId('upload').onsubmit = event => {
+byId('upload').onsubmit = event => event.preventDefault();
+byId('file').onchange = event => {
+  importShift(event.target.files[0]);
+  event.target.value = '';
+};
+const dropHint = byId('dropHint');
+window.addEventListener('dragover', event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
   event.preventDefault();
-  const file = byId('file').files[0];
+  dropHint.hidden = false;
+  event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+});
+window.addEventListener('dragleave', event => { if (!event.relatedTarget) dropHint.hidden = true; });
+window.addEventListener('dragend', () => { dropHint.hidden = true; });
+window.addEventListener('drop', event => {
+  dropHint.hidden = true;
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  if (busy) return;
+  if (event.dataTransfer.files.length === 1) importShift(event.dataTransfer.files[0]);
+  else run('uploadError', async () => { throw new Error('Выберите один JSON-файл.'); });
+});
+function importShift(file) {
   if (!file) return;
   run('uploadError', async () => {
     const body = new FormData();
@@ -451,6 +480,8 @@ byId('upload').onsubmit = event => {
     state = await json('/api/import?' + new URLSearchParams({revision}), {method:'POST', body});
     resetFilters();
     for (const id of ['stockSearch', 'routeSearch', 'sourceFilter', 'destinationFilter', 'inventorySearch']) byId(id).value = '';
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    sortKey = null;
     expanded.clear();
   }, '', 'import');
 };

@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from allocation import Dataset, Session
+from allocation import Change, Dataset, Session
 
 app = FastAPI(title="Резерв материалов")
 session: Session | None = None
@@ -50,6 +50,7 @@ def explain_issue(issue, data):
         "priority": "Укажите приоритет целым числом от 1 до 3 в поле priority.",
         "warehouse": "Укажите название склада текстом в поле warehouse.",
         "requests": "В поле requests нужен список до 500 заявок в квадратных скобках.",
+        "units": "В поле units укажите код материала и единицу m или pcs.",
         "items": "В поле items укажите от 1 до 20 материалов и количество каждого.",
         "stock": "В поле stock укажите остатки по кодам материалов (до 100 кодов).",
         "warehouses": "В поле warehouses укажите хотя бы один склад и его остатки.",
@@ -104,7 +105,7 @@ async def import_file(file: UploadFile | None = File(None), revision: str | None
             report = dict(data)
             saved = report.pop("restore")
             if (not isinstance(saved, dict) or type(saved.get("version")) is not int
-                    or saved["version"] not in (1, 2, 3)):
+                    or saved["version"] not in (1, 2, 3, 4, 5)):
                 raise ImportProblem("Неизвестная версия сохранённой смены.")
             if saved["version"] == 1:
                 cancelled = saved.get("cancelled")
@@ -121,9 +122,18 @@ async def import_file(file: UploadFile | None = File(None), revision: str | None
         dataset = Dataset.model_validate(data)
         restored = Session(dataset, file.filename)
         for entry in actions:
-            if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[1], str):
+            if not isinstance(entry, list) or len(entry) != 2:
                 raise ImportProblem("Повреждена запись истории смены.")
             operation, key = entry
+            if operation in ("create", "receive", "legacy_create") and saved["version"] >= 4:
+                try:
+                    restored.change("create" if operation == "legacy_create" else operation, Change.model_validate(key),
+                                    legacy=saved["version"] == 4 or operation == "legacy_create")
+                except ValueError as error:
+                    raise ImportProblem("Повреждена запись истории смены.") from error
+                continue
+            if not isinstance(key, str):
+                raise ImportProblem("Повреждена запись истории смены.")
             if operation == "cancel" and restored.status.get(key) in ("reserved", "waiting"):
                 restored.cancel(key)
             elif operation in ("reopen", "legacy_reopen") and restored.status.get(key) == "cancelled":
@@ -221,6 +231,22 @@ async def reopen(key: str, revision: str | None = None):
     return await state()
 
 
+@app.post("/api/changes/{operation}")
+async def edit_shift(operation: str, change: Change, revision: str):
+    global session
+    check_revision(revision)
+    if operation not in ("create", "receive"):
+        raise HTTPException(404)
+    target = session or Session(Dataset(stock={}, requests=[]), "shift.json")
+    try:
+        target.change(operation, change)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    session = target
+    session.revision = uuid4().hex
+    return await state()
+
+
 @app.get("/api/export")
 async def export(resumable: bool = False, revision: str | None = None):
     check_revision(revision)
@@ -228,7 +254,7 @@ async def export(resumable: bool = False, revision: str | None = None):
         raise HTTPException(409, "Сначала загрузите набор")
     if resumable:
         result = session.result()
-        result["restore"] = {"version": 3, "dataset": session.dataset.model_dump(exclude_none=True),
+        result["restore"] = {"version": 5 if any(a[0] in ("create", "legacy_create", "receive") for a in session.actions) else 3, "dataset": session.dataset.model_dump(exclude_none=True),
                              "actions": session.actions}
         return JSONResponse(result, headers={"Content-Disposition": 'attachment; filename="shift.json"'})
     content = json.dumps(session.report(), ensure_ascii=False, indent=2) + "\n"

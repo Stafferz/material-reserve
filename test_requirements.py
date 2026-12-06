@@ -301,3 +301,53 @@ def test_cancel_waiting_and_resume(api, release_stock, expected):
     final = api.post("/api/reopen", params={"key": "R2"}).json()
     assert final["requests"][1]["status"] == expected
     assert final["free_stock"] == {"A": 0}
+
+def test_receipt_fills_created_request_and_replays_after_cancel(api):
+    upload(api, {"warehouses": {"North": {}, "South": {}}, "requests": []}).raise_for_status()
+
+    def change(operation, payload):
+        revision = api.get("/api/state").headers["etag"].strip('"')
+        return api.post("/api/changes/" + operation, params={"revision": revision}, json=payload)
+
+    line = {"items": {"Cable": 12}, "units": {"Cable": "m"}}
+    created = change("create", {**line, "id": "R7", "priority": 1, "warehouse": "North"})
+    assert created.json()["requests"][0]["status"] == "waiting"
+    assert change("receive", {**line, "units": {"Cable": "pcs"}, "warehouse": "South"}).status_code == 422
+    received = change("receive", {**line, "warehouse": "South"}).json()
+    assert received["requests"][0]["status"] == "reserved"
+    assert received["transfers"][0]["source"] == "South"
+    after = api.post("/api/cancel", params={"key": "R7"}).json()
+    saved = api.get("/api/export?resumable=true").json()
+    restored = upload(api, saved).json()
+    for key in ("requests", "units", "warehouses", "free_stock", "transfers"):
+        assert restored[key] == after[key]
+
+def test_unitless_request_and_shared_receipt(api):
+    before = upload(api, {"stock": {"A": 1, "Cable": 0}, "units": {"Cable": "m"}, "requests": []}).json()
+    def change(op, payload):
+        rev = api.get("/api/state").headers["etag"].strip('"')
+        return api.post("/api/changes/" + op, params={"revision": rev}, json=payload)
+    req = {"id": "R1", "items": {"A": 2, "Cable": 2}}
+    assert change("create", {**req, "units": {"A": "pcs"}}).status_code == 422
+    assert api.get("/api/state").json() == before
+    assert change("create", {**req, "units": {"Cable": "m"}}).json()["requests"][0]["status"] == "waiting"
+    result = change("receive", {"items": {"A": 3, "Cable": 3}}).json()
+    assert result["requests"][0]["status"] == "reserved"
+    assert result["free_stock"] == {"A": 2, "Cable": 1}
+    assert result["units"] == {"Cable": "m"}
+    saved = api.get("/api/export?resumable=true").json()
+    assert upload(api, saved).json()["free_stock"] == result["free_stock"]
+
+def test_legacy_shift_retains_unit_assigned_by_request(api):
+    upload(api, {"stock": {}, "requests": []}).raise_for_status()
+    rev = api.get("/api/state").headers["etag"].strip('"')
+    api.post("/api/changes/create", params={"revision": rev}, json={
+        "id": "R1", "items": {"Cable": 3}, "units": {"Cable": "m"}}).raise_for_status()
+    saved = api.get("/api/export?resumable=true").json()
+    saved["restore"]["version"] = 4
+    saved["restore"]["dataset"]["stock"]["Cable"] = 0
+    saved["free_stock"]["Cable"] = 0
+    assert upload(api, saved).json()["units"] == {"Cable": "m"}
+    current = api.get("/api/export?resumable=true").json()
+    assert current["restore"]["version"] == 5
+    assert upload(api, current).json()["units"] == {"Cable": "m"}

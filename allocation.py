@@ -1,5 +1,5 @@
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -15,7 +15,16 @@ class Request(BaseModel):
     items: Annotated[dict[Code, Quantity], Field(min_length=1, max_length=20)]
 
 
+class Change(BaseModel):
+    warehouse: Code | None = None
+    items: Annotated[dict[Code, Quantity], Field(min_length=1, max_length=20)]
+    units: dict[Code, Literal["pcs", "m"]] = Field(default_factory=dict)
+    id: Code | None = None
+    priority: Annotated[int, Field(strict=True, ge=1, le=3)] = 2
+
+
 class Dataset(BaseModel):
+    units: dict[Code, Literal["pcs", "m"]] = Field(default_factory=dict)
     stock: Annotated[dict[Code, Balance], Field(max_length=100)] | None = None
     warehouses: Annotated[dict[Code, dict[Code, Balance]], Field(min_length=1)] | None = None
     requests: Annotated[list[Request], Field(max_length=500)]
@@ -35,6 +44,8 @@ class Dataset(BaseModel):
             if self.stock is not None and request.warehouse is not None:
                 raise ValueError("Для назначения склада используйте warehouses")
             codes.update(request.items)
+        if self.units.keys() - codes:
+            raise ValueError("Единица указана для неизвестного материала.")
         if len(codes) > 100:
             raise ValueError("В наборе больше 100 материалов")
         return self
@@ -57,6 +68,7 @@ class Session:
     def __init__(self, dataset, filename):
         self.dataset = dataset
         self.actions = []
+        self.units = dataset.units.copy()
         self.filename = filename
         self.by_warehouse = {name: stock.copy() for name, stock in (dataset.warehouses or {}).items()}
         self.sources = {}
@@ -67,6 +79,42 @@ class Session:
         self.requests = {r.id: r for r in sorted(dataset.requests, key=order)}
         self.status = dict.fromkeys(self.requests, "waiting")
         self.allocate()
+
+    def change(self, operation, change, *, legacy=False):
+        codes = set(self.free)
+        for request in self.requests.values():
+            codes.update(request.items)
+        if len(codes | change.items.keys()) > 100:
+            raise ValueError("В наборе больше 100 материалов")
+        if change.units.keys() - change.items.keys():
+            raise ValueError("Проверьте единицы измерения.")
+        for code, unit in change.units.items():
+            if operation == "create" and not legacy and code in codes and code not in self.units:
+                raise ValueError("У материала нет единицы. В заявке выберите «Без единицы».")
+            if code in self.units and self.units[code] != unit:
+                raise ValueError("Материал уже имеет другую единицу измерения.")
+        if self.by_warehouse and change.warehouse not in self.by_warehouse:
+            raise ValueError("Выберите склад.")
+        if not self.by_warehouse and change.warehouse is not None:
+            raise ValueError("В файле не указаны склады.")
+        if operation == "create":
+            if not change.id or change.id in self.requests:
+                raise ValueError("Укажите уникальный номер заявки.")
+            if len(self.requests) >= 500:
+                raise ValueError("Достигнут предел в 500 заявок.")
+            request = Request.model_validate(change.model_dump())
+            self.requests[request.id] = request
+            self.requests = dict(sorted(self.requests.items(), key=lambda pair: order(pair[1])))
+            self.status[request.id] = "waiting"
+        else:
+            for code, quantity in change.items.items():
+                self.free[code] = self.free.get(code, 0) + quantity
+                if self.by_warehouse:
+                    inventory = self.by_warehouse[change.warehouse]
+                    inventory[code] = inventory.get(code, 0) + quantity
+        self.units.update(change.units)
+        self.allocate()
+        self.actions.append(["legacy_create" if legacy and operation == "create" else operation, change.model_dump(exclude_none=True)])
 
     def deficit(self, request):
         return {code: qty - self.free.get(code, 0) for code, qty in request.items.items()
@@ -135,6 +183,8 @@ class Session:
                 for key, request in self.requests.items()
             ],
         }
+        if self.units:
+            result["units"] = self.units.copy()
         if self.by_warehouse:
             result["warehouses"] = self.by_warehouse
             result["transfers"] = [
