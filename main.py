@@ -125,16 +125,18 @@ async def import_file(file: UploadFile | None = File(None), revision: str | None
             if not isinstance(entry, list) or len(entry) != 2:
                 raise ImportProblem("Повреждена запись истории смены.")
             operation, key = entry
-            if operation in ("create", "receive", "legacy_create") and saved["version"] >= 4:
+            if operation in ("create", "receive", "withdraw", "legacy_create") and saved["version"] >= 4:
                 try:
                     restored.change("create" if operation == "legacy_create" else operation, Change.model_validate(key),
-                                    legacy=saved["version"] == 4 or operation == "legacy_create")
+                                    legacy=saved["version"] == 4 or operation in ("legacy_create", "receive"))
                 except ValueError as error:
                     raise ImportProblem("Повреждена запись истории смены.") from error
                 continue
             if not isinstance(key, str):
                 raise ImportProblem("Повреждена запись истории смены.")
-            if operation == "cancel" and restored.status.get(key) in ("reserved", "waiting"):
+            if operation == "delete" and key in restored.requests:
+                restored.delete_request(key)
+            elif operation == "cancel" and restored.status.get(key) in ("reserved", "waiting"):
                 restored.cancel(key)
             elif operation in ("reopen", "legacy_reopen") and restored.status.get(key) == "cancelled":
                 restored.reopen(key, legacy=saved["version"] == 2 or operation == "legacy_reopen")
@@ -231,11 +233,21 @@ async def reopen(key: str, revision: str | None = None):
     return await state()
 
 
+@app.post("/api/delete")
+async def delete_request(key: str, revision: str):
+    check_revision(revision)
+    if not session or key not in session.requests:
+        raise HTTPException(404, "Заявка не найдена")
+    session.delete_request(key)
+    session.revision = uuid4().hex
+    return await state()
+
+
 @app.post("/api/changes/{operation}")
 async def edit_shift(operation: str, change: Change, revision: str):
     global session
     check_revision(revision)
-    if operation not in ("create", "receive"):
+    if operation not in ("create", "receive", "withdraw"):
         raise HTTPException(404)
     target = session or Session(Dataset(stock={}, requests=[]), "shift.json")
     try:
@@ -254,7 +266,7 @@ async def export(resumable: bool = False, revision: str | None = None):
         raise HTTPException(409, "Сначала загрузите набор")
     if resumable:
         result = session.result()
-        result["restore"] = {"version": 5 if any(a[0] in ("create", "legacy_create", "receive") for a in session.actions) else 3, "dataset": session.dataset.model_dump(exclude_none=True),
+        result["restore"] = {"version": 5 if any(a[0] in ("create", "legacy_create", "receive", "delete", "withdraw") for a in session.actions) else 3, "dataset": session.dataset.model_dump(exclude_none=True),
                              "actions": session.actions}
         return JSONResponse(result, headers={"Content-Disposition": 'attachment; filename="shift.json"'})
     content = json.dumps(session.report(), ensure_ascii=False, indent=2) + "\n"

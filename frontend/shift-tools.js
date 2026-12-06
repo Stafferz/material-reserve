@@ -164,10 +164,12 @@ function renderAnalytics() {
 
 document.getElementById('createRequest').onclick = () => openEditor('create');
 document.getElementById('receiveStock').onclick = () => openEditor('receive');
+document.getElementById('withdrawStock').onclick = () => openEditor('withdraw');
 function openEditor(operation) {
+  const withdrawing = operation === 'withdraw';
   const creating = operation === 'create';
   const dialog = byId('editDialog'), form = byId('editForm');
-  const title = element('h2',t(creating ? 'Создать заявку' : 'Добавить материалы'));
+  const title = element('h2',t(creating ? 'Создать заявку' : withdrawing ? 'Списать материалы' : 'Добавить материалы'));
   title.id = 'editTitle';
   form.replaceChildren(title);
   function field(parent, label, input) {
@@ -176,36 +178,82 @@ function openEditor(operation) {
     parent.append(wrapper);
     return input;
   }
-  const id = element('input'), priority = element('select'), warehouse = element('select');
+  const id = element('input'), priority = element('input'), warehouse = element('select');
   if (creating) {
     field(form,'Номер заявки',id).required = true;
-    for (const n of [1,2,3]) priority.add(new Option(String(n),n));
+    priority.type = 'number';
+    priority.min = '1';
+    priority.max = '3';
+    priority.step = '1';
+    priority.required = true;
     priority.value = '2';
     field(form,'Приоритет',priority);
   }
   for (const name of Object.keys(state?.warehouses ?? {})) warehouse.add(new Option(name,name));
-  if (warehouse.length) field(form,creating ? 'Склад заявки' : 'Доставить на склад',warehouse);
+  if (warehouse.length) field(form,creating ? 'Склад заявки' : withdrawing ? 'Забрать со склада' : 'Доставить на склад',warehouse);
   else form.append(element('p',t('Общий запас')));
   const list = element('div'), codes = element('datalist');
   codes.id = 'editorCodes';
-  const known = new Set([...Object.keys(state?.free_stock ?? {}),...(state?.requests ?? []).flatMap(r=>Object.keys(r.items))]);
-  for (const code of known) codes.append(new Option(code));
+  const known = new Set([...Object.keys(state?.units ?? {}),...Object.keys(state?.free_stock ?? {}),...(state?.requests ?? []).flatMap(r=>Object.keys(r.items))]);
+  function materialCode(value) {
+    return known.has(value) ? value : value.trim();
+  }
+  function updateSuggestions() {
+    const inventory = state?.warehouses?.[warehouse.value] ?? state?.free_stock ?? {};
+    const choices = withdrawing ? Object.keys(inventory).filter(code => inventory[code] > 0) : known;
+    codes.replaceChildren(...Array.from(choices, code => new Option(code)));
+  }
+  function fillStockPicker(picker) {
+    const inventory = state?.warehouses?.[warehouse.value] ?? state?.free_stock ?? {};
+    const entries = Object.entries(inventory).filter(([,qty]) => qty > 0)
+      .sort(([a],[b]) => a.localeCompare(b,language,{numeric:true}));
+    picker.replaceChildren(new Option(t('Выберите материал'),''), ...entries.map(([code,qty]) =>
+      new Option(materialName(code) + ' · ' + t('Свободно') + ': ' + qty,code)));
+    picker.options[0].disabled = true;
+    picker.add(new Option(t('Ввести код вручную'),''));
+    picker.selectedIndex = entries.length ? 0 : picker.options.length-1;
+    picker.onchange();
+  }
+  warehouse.onchange = () => {
+    updateSuggestions();
+    list.querySelectorAll('.stock-picker').forEach(fillStockPicker);
+  };
+  updateSuggestions();
   form.append(list,codes);
   const add = element('button',t('Добавить позицию')); add.type = 'button';
   function addLine() {
     const line = element('div'); line.className = 'editor-line';
     const code = field(line,'Материал',element('input'));
     code.required = true; code.setAttribute('list',codes.id);
+    if (withdrawing) {
+      const picker = field(line,'Материал',element('select'));
+      picker.className = 'stock-picker';
+      line.prepend(picker.parentElement);
+      code.parentElement.firstChild.textContent = t('Код материала');
+      picker.onchange = () => {
+        const manual = picker.selectedIndex === picker.options.length-1;
+        code.parentElement.hidden = !manual;
+        code.required = manual;
+        picker.required = !manual;
+        code.value = picker.value;
+      };
+      fillStockPicker(picker);
+    }
     const qty = field(line,'Количество',element('input'));
     qty.type = 'number'; qty.min = '1'; qty.step = '1'; qty.required = true; qty.value = '1';
-    const unit = field(line,'Единица',element('select'));
-    unit.add(new Option(t('Без единицы'),'')); unit.add(new Option(t('шт.'),'pcs')); unit.add(new Option(t('м'),'m'));
-    unit.value = 'pcs';
-    code.oninput = () => {
-      const knownUnit = state?.units?.[code.value.trim()];
-      unit.disabled = knownUnit === 'm' || knownUnit === 'pcs';
-      unit.value = unit.disabled ? knownUnit : known.has(code.value.trim()) ? '' : 'pcs';
-    };
+    if (!withdrawing) {
+      const unit = field(line,'Единица',element('select'));
+      unit.add(new Option(t('Без единицы'),''));
+      unit.add(new Option(t('шт.'),'pcs'));
+      unit.add(new Option(t('м'),'m'));
+      unit.value = 'pcs';
+      code.oninput = () => {
+        const name = materialCode(code.value);
+        const knownUnit = Object.hasOwn(state?.units ?? {},name) ? state.units[name] : '';
+        unit.disabled = Boolean(knownUnit) || (!creating && known.has(name));
+        unit.value = known.has(name) || knownUnit ? knownUnit : 'pcs';
+      };
+    }
     const remove = element('button','×'); remove.type = 'button'; remove.setAttribute('aria-label',t('Удалить позицию'));
     remove.onclick = () => { line.remove(); add.disabled = false; if (!list.children.length) addLine(); };
     line.append(remove); list.append(line); add.disabled = list.children.length >= 20;
@@ -214,7 +262,7 @@ function openEditor(operation) {
   add.onclick = () => { if (list.children.length < 20) addLine(); };
   const error = element('p'); error.id = 'editError'; error.setAttribute('role','alert');
   const close = element('button',t('Закрыть')); close.type='button'; close.onclick=()=>dialog.close();
-  const save = element('button',t(creating ? 'Создать заявку' : 'Зачислить на склад'));
+  const save = element('button',t(creating ? 'Создать заявку' : withdrawing ? 'Списать материалы' : 'Зачислить на склад'));
   const actions = element('div'); actions.className='editor-actions'; actions.append(close,save);
   form.append(add,error,actions);
   form.onsubmit = event => {
@@ -222,25 +270,28 @@ function openEditor(operation) {
     const items = Object.create(null), units = Object.create(null);
     for (const line of list.children) {
       const [codeInput,qty] = line.querySelectorAll('input');
-      const code = codeInput.value.trim();
+      const code = materialCode(codeInput.value);
       if (!code || Object.hasOwn(items,code) || !Number.isSafeInteger(qty.valueAsNumber)) {
         error.textContent=t('Проверьте код, количество и повторы материалов.'); return;
       }
       items[code] = qty.valueAsNumber;
-      const unit = line.querySelector('select').value;
+      const unit = withdrawing ? '' : line.querySelector('select')?.value;
       if (creating && unit && known.has(code) && !Object.hasOwn(state?.units ?? {},code)) {
         error.textContent = t('У материала нет единицы. В заявке выберите «Без единицы».'); return;
       }
-      if (unit) units[code] = unit;
+      if (unit && (creating || !known.has(code))) units[code] = unit;
     }
     const change = {items,units,warehouse:warehouse.value || null};
     if (creating) Object.assign(change,{id:id.value.trim(),priority:Number(priority.value)});
+    if (busy) return;
+    close.disabled = save.disabled = true;
     run('editError',async()=>{
       state=await json('/api/changes/'+operation+'?'+new URLSearchParams({revision:revision ?? 'empty'}),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)});
       dialog.close();
       if (creating) { resetFilters(); byId('requestSearch').value = change.id; }
-      notice=()=>t(creating ? 'Заявка создана.' : 'Материалы зачислены.');
-    });
+      notice=()=>t(creating ? 'Заявка создана.' : withdrawing ? 'Материалы списаны.' : 'Материалы зачислены.');
+    }).finally(() => { close.disabled = save.disabled = false; });
   };
+  dialog.oncancel = event => { if (save.disabled) event.preventDefault(); };
   dialog.showModal();
 }

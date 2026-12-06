@@ -276,6 +276,8 @@ function render() {
   const analytics = location.hash === '#/analytics';
   byId('analyticsPage').hidden = !analytics;
   byId('requestsPage').hidden = warehouses || analytics;
+  byId('withdrawStock').hidden = !state;
+  byId('withdrawStock').disabled = busy;
   byId('createRequest').disabled = byId('receiveStock').disabled = busy;
   for (const link of [byId('requestsLink'), byId('warehouseLink'), byId('analyticsLink')]) {
     link.setAttribute('aria-current', link.hash === (analytics ? '#/analytics' : warehouses ? '#/warehouses' : '#/requests') ? 'page' : 'false');
@@ -363,6 +365,18 @@ function render() {
         }, request.id + ' — ', 'cancel-' + request.id);
       };
     }
+    const remove = element('button', t('Удалить заявку'));
+    remove.disabled = busy;
+    remove.onclick = event => {
+      event.stopPropagation();
+      if (!window.confirm(t('Удалить заявку без возможности возврата?') + ' ' + request.id)) return;
+      run('cancelError', async () => {
+        state = await json(actionUrl('delete',request.id),{method:'POST'});
+        expanded.delete(request.id);
+        notice = () => t('Заявка удалена.') + ' ' + request.id;
+      });
+    };
+    action.append(' ',remove);
     if (open) {
       const detail = cell(requests.insertRow(), '');
       const table = document.createElement('table');

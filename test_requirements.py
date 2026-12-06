@@ -351,3 +351,24 @@ def test_legacy_shift_retains_unit_assigned_by_request(api):
     current = api.get("/api/export?resumable=true").json()
     assert current["restore"]["version"] == 5
     assert upload(api, current).json()["units"] == {"Cable": "m"}
+
+def test_delete_and_withdraw_replay(api):
+    upload(api, {"warehouses":{"W":{"A":3}}, "requests":[
+        {"id":"R1","warehouse":"W","priority":1,"items":{"A":3}},
+        {"id":"R2","warehouse":"W","priority":2,"items":{"A":1}}]}).raise_for_status()
+    def rev():
+        return api.get("/api/state").headers["etag"].strip('"')
+    def withdraw(items):
+        return api.post("/api/changes/withdraw",params={"revision":rev()},json={"warehouse":"W","items":items})
+    assert withdraw({"A":1}).status_code == 422
+    deleted = api.post("/api/delete",params={"key":"R1","revision":rev()}).json()
+    assert [(r["id"],r["status"]) for r in deleted["requests"]] == [("R2","reserved")]
+    missing = withdraw({"A":1,"B":2})
+    assert missing.status_code == 422
+    assert missing.json()["detail"] == "Материала «B» на выбранном складе нет."
+    final = withdraw({"A":1}).json()
+    assert final["warehouses"] == {"W":{"A":1}}
+    saved = api.get("/api/export?resumable=true").json()
+    restored = upload(api,saved).json()
+    assert restored["requests"] == final["requests"]
+    assert restored["free_stock"] == final["free_stock"] == {"A":1}

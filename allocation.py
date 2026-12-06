@@ -81,14 +81,16 @@ class Session:
         self.allocate()
 
     def change(self, operation, change, *, legacy=False):
-        codes = set(self.free)
+        codes = set(self.free) | self.units.keys()
         for request in self.requests.values():
             codes.update(request.items)
-        if len(codes | change.items.keys()) > 100:
+        if operation != "withdraw" and len(codes | change.items.keys()) > 100:
             raise ValueError("В наборе больше 100 материалов")
         if change.units.keys() - change.items.keys():
             raise ValueError("Проверьте единицы измерения.")
         for code, unit in change.units.items():
+            if operation == "receive" and not legacy and code in codes and code not in self.units:
+                raise ValueError("Нельзя менять единицу существующего материала при поступлении.")
             if operation == "create" and not legacy and code in codes and code not in self.units:
                 raise ValueError("У материала нет единицы. В заявке выберите «Без единицы».")
             if code in self.units and self.units[code] != unit:
@@ -97,6 +99,21 @@ class Session:
             raise ValueError("Выберите склад.")
         if not self.by_warehouse and change.warehouse is not None:
             raise ValueError("В файле не указаны склады.")
+        if operation == "withdraw":
+            inventory = self.by_warehouse[change.warehouse] if self.by_warehouse else self.free
+            for code in change.items:
+                if code not in inventory:
+                    location = "на выбранном складе" if self.by_warehouse else "в общем запасе"
+                    raise ValueError(f"Материала «{code}» {location} нет.")
+            for code, qty in change.items.items():
+                if qty > inventory[code]:
+                    raise ValueError(f"Недостаточно материала «{code}»: доступно {inventory[code]}, указано {qty}.")
+            for code, qty in change.items.items():
+                self.free[code] -= qty
+                if self.by_warehouse:
+                    inventory[code] -= qty
+            self.actions.append([operation, change.model_dump(exclude_none=True)])
+            return
         if operation == "create":
             if not change.id or change.id in self.requests:
                 raise ValueError("Укажите уникальный номер заявки.")
@@ -115,6 +132,16 @@ class Session:
         self.units.update(change.units)
         self.allocate()
         self.actions.append(["legacy_create" if legacy and operation == "create" else operation, change.model_dump(exclude_none=True)])
+
+    def delete_request(self, key):
+        if key not in self.requests:
+            raise ValueError("Заявка не найдена")
+        if self.status[key] == "reserved":
+            self.release(key)
+        del self.requests[key]
+        del self.status[key]
+        self.allocate()
+        self.actions.append(["delete", key])
 
     def deficit(self, request):
         return {code: qty - self.free.get(code, 0) for code, qty in request.items.items()

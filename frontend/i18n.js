@@ -1,6 +1,15 @@
 'use strict';
 
 const english = {
+  "Выберите материал":"Choose a material",
+  "Ввести код вручную":"Enter a code manually",
+  "Нельзя менять единицу существующего материала при поступлении.": "Receiving stock cannot change an existing material’s unit.",
+  "Списать материалы":"Withdraw materials",
+  "Удалить заявку":"Delete request",
+  "Удалить заявку без возможности возврата?":"Permanently delete this request?",
+  "Заявка удалена.":"Request deleted.",
+  "Материалы списаны.":"Stock withdrawn.",
+  "На выбранном складе недостаточно свободного остатка.":"Insufficient available stock at this warehouse.",
   "Добавьте материалы одной поставки. Прогноз учитывает их вместе и распределяет полные комплекты по очереди.": "Add materials from one delivery. The forecast combines them and allocates full kits in queue order.",
   "В поле units укажите код материала и единицу m или pcs.": "In units, map each material code to m or pcs.",
   "Видов материалов": "Distinct materials",
@@ -249,6 +258,9 @@ function applyLanguage() {
 function errorText(message) {
   if (language === 'ru' || Object.hasOwn(english, message)) return t(message);
   const rules = [
+    [/^Недостаточно материала «(.*)»: доступно (\d+), указано (\d+)\.$/su, 'Insufficient stock of “$1”: $2 available, $3 requested.'],
+    [/^Материала «(.*)» на выбранном складе нет\.$/su, 'Material “$1” is not in this warehouse.'],
+    [/^Материала «(.*)» в общем запасе нет\.$/su, 'Material “$1” is not in shared stock.'],
     [/^Поле «(.*)» указано дважды\. Оставьте одно значение\.$/su, 'Field “$1” appears twice. Keep one value.'],
     [/^Недопустимое значение (.*)$/su, 'Invalid value: $1'],
     [/^(.*): укажите существующий склад назначения$/su, '$1: choose an existing destination warehouse.'],

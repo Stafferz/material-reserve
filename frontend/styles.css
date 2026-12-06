@@ -88,7 +88,7 @@ header { background:var(--header,#241935); border-bottom-color:var(--stripe,#aa8
 .dispatch-list summary small { color:var(--muted); }
 #stockHome { min-width:0; }
 #warehousePage { margin-top:10px; }
-#warehousePage:has(#sharedInventory:not([hidden])) > #warehouseMessage { margin-block:14px; }
+#warehousePage > #warehouseMessage:not([hidden]) { margin-block:14px; }
 #warehouseMessage { padding:18px 22px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
 #stockPanel th:last-child, #stockPanel td:last-child { text-align:right; }
 .filters label[hidden] { display:none; }
@@ -152,3 +152,7 @@ header { background:var(--header,#241935); border-bottom-color:var(--stripe,#aa8
 .insight-scroll th { position:sticky; top:0; }
 .insight-scroll a { color:var(--accent); }
 #analyticsPage .insight-card tbody tr:first-child { background:inherit; font-weight:inherit; }
+
+#editForm label[hidden] { display:none; }
+.editor-line:has(.stock-picker) { grid-template-columns:minmax(0,2fr) minmax(70px,1fr) auto; }
+.editor-line:has(.stock-picker) label:has(.stock-picker) { grid-column:1 / -1; }
